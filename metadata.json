@@ -1,0 +1,6 @@
+{
+  "name": "Zenvy",
+  "description": "Zenvy editorial ladies fashion storefront, curated seasonal lookbooks, and boutique shopping in INR with Cash on Delivery.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

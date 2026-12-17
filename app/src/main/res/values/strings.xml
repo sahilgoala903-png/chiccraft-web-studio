@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Zenvy</string>
+    <string name="brand_wordmark">ZENVY</string>
+    <string name="brand_subtitle">ATELIER · LADIES FASHION</string>
+    <string name="nav_storefront">Atelier</string>
+    <string name="nav_catalog">Collections</string>
+    <string name="nav_lookbook">Lookbook</string>
+    <string name="nav_saved">Saved</string>
+    <string name="nav_bag">Bag</string>
+    <string name="hero_kicker">AUTUMN / WINTER EDIT</string>
+    <string name="hero_title">Silk, Linen &amp; Quiet Form</string>
+    <string name="hero_cta">Explore Collection</string>
+    <string name="search_placeholder">Search silk dresses, blazers, bags…</string>
+    <string name="section_curated">Curated Arrivals</string>
+    <string name="section_editorial">The Zenvy Lookbook</string>
+    <string name="section_categories">Shop by Silhouette</string>
+    <string name="action_add_to_bag">Add to Bag</string>
+    <string name="action_added_to_bag">Added to Bag</string>
+    <string name="action_checkout">Proceed to Checkout</string>
+    <string name="action_place_order">Confirm Order</string>
+    <string name="empty_saved_title">Your curation is empty</string>
+    <string name="empty_saved_subtitle">Tap the heart on any piece to save your seasonal favorites.</string>
+    <string name="empty_bag_title">Your shopping bag is empty</string>
+    <string name="empty_bag_subtitle">Discover tailored essentials and evening silhouettes from our latest edit.</string>
+    <string name="free_shipping_banner">Complimentary delivery over ₹15,000 · Cash on Delivery available across India</string>
+</resources>
