@@ -29,9 +29,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
 import androidx.compose.material.icons.outlined.Category
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.Save
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -40,6 +42,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -48,6 +51,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -68,9 +72,14 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.FashionProduct
 import com.example.data.model.FirestoreProduct
+import com.example.data.model.PaymentSettingsConfig
+import com.example.data.model.ProductColorOption
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
+import com.example.data.model.colorToHex
 import com.example.data.model.formatInr
+import com.example.data.model.parseColorHex
+import com.example.data.model.resolveKnownColorHex
 import com.example.util.ImageCompressionUtil
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -84,25 +93,32 @@ fun AdminProductsEditorSection(
         editingFirestoreId: String?,
         promotingSample: FashionProduct?,
         existingImageBase64: String,
+        existingImage2Base64: String,
+        existingImage3Base64: String,
         photoUri: Uri?,
+        photoUri2: Uri?,
+        photoUri3: Uri?,
         name: String,
         price: String,
         oldPrice: String,
         description: String,
         category: String,
         sizes: List<String>,
+        colors: List<ProductColorOption>,
         inStock: Boolean,
         resetForm: () -> Unit
     ) -> Unit,
     onDeleteFirestoreProduct: (FirestoreProduct) -> Unit,
     onDeleteSampleProduct: (FashionProduct) -> Unit
 ) {
-    val context = LocalContext.current
-
     var editingFirestoreId by remember { mutableStateOf<String?>(null) }
     var promotingSample by remember { mutableStateOf<FashionProduct?>(null) }
     var existingImageBase64 by remember { mutableStateOf("") }
+    var existingImage2Base64 by remember { mutableStateOf("") }
+    var existingImage3Base64 by remember { mutableStateOf("") }
     var selectedPhotoUri by remember { mutableStateOf<Uri?>(null) }
+    var selectedPhotoUri2 by remember { mutableStateOf<Uri?>(null) }
+    var selectedPhotoUri3 by remember { mutableStateOf<Uri?>(null) }
     var name by remember { mutableStateOf("") }
     var price by remember { mutableStateOf("") }
     var oldPrice by remember { mutableStateOf("") }
@@ -111,45 +127,48 @@ fun AdminProductsEditorSection(
         mutableStateOf(categories.firstOrNull()?.name ?: "Dresses")
     }
     var selectedSizes by remember { mutableStateOf(listOf("M", "L", "XL")) }
+    var selectedColors by remember { mutableStateOf<List<ProductColorOption>>(emptyList()) }
+    var colorNameInput by remember { mutableStateOf("") }
+    var customPickedColor by remember { mutableStateOf(Color(0xFF1A1A1A)) }
+    var showShadePickerDialog by remember { mutableStateOf(false) }
     var inStock by remember { mutableStateOf(true) }
 
     fun resetForm() {
         editingFirestoreId = null
         promotingSample = null
         existingImageBase64 = ""
+        existingImage2Base64 = ""
+        existingImage3Base64 = ""
         selectedPhotoUri = null
+        selectedPhotoUri2 = null
+        selectedPhotoUri3 = null
         name = ""
         price = ""
         oldPrice = ""
         description = ""
         selectedCategory = categories.firstOrNull()?.name ?: "Dresses"
         selectedSizes = listOf("M", "L", "XL")
+        selectedColors = emptyList()
+        colorNameInput = ""
+        customPickedColor = Color(0xFF1A1A1A)
+        showShadePickerDialog = false
         inStock = true
     }
 
-    val photoPicker = rememberLauncherForActivityResult(
+    val photoPicker1 = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) selectedPhotoUri = uri
     }
-
-    val pickedBitmap = remember(selectedPhotoUri) {
-        selectedPhotoUri?.let { uri ->
-            try {
-                context.contentResolver.openInputStream(uri)?.use {
-                    BitmapFactory.decodeStream(it)?.asImageBitmap()
-                }
-            } catch (_: Exception) {
-                null
-            }
-        }
+    val photoPicker2 = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) selectedPhotoUri2 = uri
     }
-    val existingBitmap = remember(existingImageBase64) {
-        if (existingImageBase64.isNotBlank()) {
-            ImageCompressionUtil.decodeBase64DataUrl(existingImageBase64)?.asImageBitmap()
-        } else {
-            null
-        }
+    val photoPicker3 = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) selectedPhotoUri3 = uri
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -174,56 +193,65 @@ fun AdminProductsEditorSection(
             }
         }
 
-        Surface(
-            shape = MaterialTheme.shapes.medium,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(150.dp)
-                .clip(MaterialTheme.shapes.medium)
-                .clickable(enabled = !isSubmitting) {
-                    photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                }
-                .testTag("admin_photo_picker")
-        ) {
-            when {
-                pickedBitmap != null -> Image(
-                    bitmap = pickedBitmap,
-                    contentDescription = "Selected product photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                text = "Product Photos (Photo 1 required, Photo 2 & 3 optional)",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AdminProductPhotoSlot(
+                    label = "Photo 1 *",
+                    pickedUri = selectedPhotoUri,
+                    existingBase64 = existingImageBase64,
+                    sampleDrawableRes = promotingSample?.imageRes,
+                    enabled = !isSubmitting,
+                    testTag = "admin_photo_picker",
+                    onPickClick = {
+                        photoPicker1.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onClearClick = null,
+                    modifier = Modifier.weight(1f)
                 )
-                existingBitmap != null -> Image(
-                    bitmap = existingBitmap,
-                    contentDescription = "Current product photo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                AdminProductPhotoSlot(
+                    label = "Photo 2",
+                    pickedUri = selectedPhotoUri2,
+                    existingBase64 = existingImage2Base64,
+                    sampleDrawableRes = null,
+                    enabled = !isSubmitting,
+                    testTag = "admin_photo_picker_2",
+                    onPickClick = {
+                        photoPicker2.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onClearClick = if (selectedPhotoUri2 != null || existingImage2Base64.isNotBlank()) {
+                        {
+                            selectedPhotoUri2 = null
+                            existingImage2Base64 = ""
+                        }
+                    } else null,
+                    modifier = Modifier.weight(1f)
                 )
-                promotingSample != null -> Image(
-                    painter = painterResource(id = promotingSample!!.imageRes),
-                    contentDescription = promotingSample!!.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
+                AdminProductPhotoSlot(
+                    label = "Photo 3",
+                    pickedUri = selectedPhotoUri3,
+                    existingBase64 = existingImage3Base64,
+                    sampleDrawableRes = null,
+                    enabled = !isSubmitting,
+                    testTag = "admin_photo_picker_3",
+                    onPickClick = {
+                        photoPicker3.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                    },
+                    onClearClick = if (selectedPhotoUri3 != null || existingImage3Base64.isNotBlank()) {
+                        {
+                            selectedPhotoUri3 = null
+                            existingImage3Base64 = ""
+                        }
+                    } else null,
+                    modifier = Modifier.weight(1f)
                 )
-                else -> Column(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.AddPhotoAlternate,
-                        contentDescription = "Upload product image",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(34.dp)
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "Tap to upload Product Image",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
             }
         }
 
@@ -346,6 +374,205 @@ fun AdminProductsEditorSection(
             }
         }
 
+        val recognizedHex = remember(colorNameInput) { resolveKnownColorHex(colorNameInput) }
+        val isUnknownColorName = colorNameInput.trim().isNotEmpty() && recognizedHex == null
+        val livePreviewBallColor = when {
+            recognizedHex != null -> parseColorHex(recognizedHex)
+            isUnknownColorName -> customPickedColor
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                text = "Colours",
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = livePreviewBallColor,
+                    border = BorderStroke(
+                        width = if (recognizedHex != null || isUnknownColorName) 1.5.dp else 1.dp,
+                        color = if (recognizedHex != null || isUnknownColorName) Color.Black else MaterialTheme.colorScheme.outline
+                    ),
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .testTag("admin_color_preview_ball")
+                ) {}
+
+                OutlinedTextField(
+                    value = colorNameInput,
+                    onValueChange = { colorNameInput = it },
+                    label = { Text("Colour Name") },
+                    placeholder = { Text("e.g. Black, Pink, Lavender") },
+                    singleLine = true,
+                    enabled = !isSubmitting,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("admin_color_name_input")
+                )
+
+                Button(
+                    onClick = {
+                        val trimmed = colorNameInput.trim()
+                        if (trimmed.isNotEmpty()) {
+                            val hex = recognizedHex ?: colorToHex(customPickedColor)
+                            val updated = selectedColors.filterNot {
+                                it.name.equals(trimmed, ignoreCase = true)
+                            } + ProductColorOption(name = trimmed, colorCode = hex)
+                            selectedColors = updated
+                            colorNameInput = ""
+                            customPickedColor = Color(0xFF1A1A1A)
+                        }
+                    },
+                    enabled = !isSubmitting && colorNameInput.trim().isNotEmpty(),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 14.dp),
+                    modifier = Modifier.testTag("admin_add_color_button")
+                ) {
+                    Text("Add Colour", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+
+            if (isUnknownColorName) {
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_unknown_color_picker")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Unrecognised colour — pick shade:",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            TextButton(
+                                onClick = { showShadePickerDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp),
+                                modifier = Modifier.testTag("admin_open_custom_shade_dialog")
+                            ) {
+                                Text("Custom Shade", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                Color(0xFF000000),
+                                Color(0xFFFFFFFF),
+                                Color(0xFFD32F2F),
+                                Color(0xFFF06292),
+                                Color(0xFF1E88E5),
+                                Color(0xFF2E7D32),
+                                Color(0xFFFDD835),
+                                Color(0xFFFB8C00),
+                                Color(0xFF7B1FA2),
+                                Color(0xFF6D4C41),
+                                Color(0xFF008080),
+                                Color(0xFFD4AF37)
+                            ).forEach { shade ->
+                                val selectedShade = colorToHex(shade) == colorToHex(customPickedColor)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !isSubmitting) {
+                                            customPickedColor = shade
+                                        }
+                                ) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = shade,
+                                        border = BorderStroke(
+                                            width = if (selectedShade) 2.5.dp else 1.dp,
+                                            color = if (selectedShade) Color.Black else MaterialTheme.colorScheme.outline
+                                        ),
+                                        modifier = Modifier.size(28.dp)
+                                    ) {}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (selectedColors.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    selectedColors.forEach { colorOpt ->
+                        val chipColor = remember(colorOpt.colorCode) {
+                            parseColorHex(colorOpt.colorCode)
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.testTag("admin_color_chip_${colorOpt.name.lowercase().replace(" ", "_")}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = chipColor,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier.size(16.dp)
+                                ) {}
+                                Text(
+                                    text = colorOpt.name,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .clickable(enabled = !isSubmitting) {
+                                            selectedColors = selectedColors.filterNot {
+                                                it.name.equals(colorOpt.name, ignoreCase = true)
+                                            }
+                                        }
+                                        .testTag("admin_remove_color_${colorOpt.name.lowercase().replace(" ", "_")}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Remove ${colorOpt.name}",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         Surface(
             shape = MaterialTheme.shapes.small,
             color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -385,13 +612,18 @@ fun AdminProductsEditorSection(
                     editingFirestoreId,
                     promotingSample,
                     existingImageBase64,
+                    existingImage2Base64,
+                    existingImage3Base64,
                     selectedPhotoUri,
+                    selectedPhotoUri2,
+                    selectedPhotoUri3,
                     name,
                     price,
                     oldPrice,
                     description,
                     selectedCategory,
                     selectedSizes,
+                    selectedColors,
                     inStock
                 ) {
                     resetForm()
@@ -491,13 +723,19 @@ fun AdminProductsEditorSection(
                                     editingFirestoreId = prod.id
                                     promotingSample = null
                                     existingImageBase64 = prod.image
+                                    existingImage2Base64 = prod.image2
+                                    existingImage3Base64 = prod.image3
                                     selectedPhotoUri = null
+                                    selectedPhotoUri2 = null
+                                    selectedPhotoUri3 = null
                                     name = prod.name
                                     price = prod.price
                                     oldPrice = prod.oldPrice
                                     description = prod.description
                                     selectedCategory = prod.category
                                     selectedSizes = prod.sizes.ifEmpty { listOf("M", "L", "XL") }
+                                    selectedColors = prod.colors
+                                    colorNameInput = ""
                                     inStock = prod.inStock
                                 },
                                 shape = RoundedCornerShape(50),
@@ -572,13 +810,21 @@ fun AdminProductsEditorSection(
                                     editingFirestoreId = null
                                     promotingSample = sample
                                     existingImageBase64 = ""
+                                    existingImage2Base64 = ""
+                                    existingImage3Base64 = ""
                                     selectedPhotoUri = null
+                                    selectedPhotoUri2 = null
+                                    selectedPhotoUri3 = null
                                     name = sample.title
                                     price = sample.priceInr.toString()
                                     oldPrice = ""
                                     description = sample.description
                                     selectedCategory = sample.category.label
                                     selectedSizes = sample.sizes
+                                    selectedColors = sample.swatches.map {
+                                        ProductColorOption(name = it.name, colorCode = colorToHex(it.color))
+                                    }
+                                    colorNameInput = ""
                                     inStock = true
                                 },
                                 shape = RoundedCornerShape(50),
@@ -604,6 +850,285 @@ fun AdminProductsEditorSection(
                 }
             }
         }
+    }
+
+    if (showShadePickerDialog) {
+        AdminShadePickerDialog(
+            initialColor = customPickedColor,
+            onDismiss = { showShadePickerDialog = false },
+            onSelectShade = { chosen ->
+                customPickedColor = chosen
+                showShadePickerDialog = false
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AdminShadePickerDialog(
+    initialColor: Color,
+    onDismiss: () -> Unit,
+    onSelectShade: (Color) -> Unit
+) {
+    val initialHsv = remember(initialColor) {
+        val hsv = FloatArray(3)
+        android.graphics.Color.colorToHSV(
+            android.graphics.Color.rgb(
+                (initialColor.red * 255).toInt(),
+                (initialColor.green * 255).toInt(),
+                (initialColor.blue * 255).toInt()
+            ),
+            hsv
+        )
+        hsv
+    }
+    var hue by remember(initialColor) { mutableFloatStateOf(initialHsv[0]) }
+    var saturation by remember(initialColor) { mutableFloatStateOf(initialHsv[1]) }
+    var brightness by remember(initialColor) { mutableFloatStateOf(initialHsv[2]) }
+
+    val previewColor = remember(hue, saturation, brightness) {
+        Color(android.graphics.Color.HSVToColor(floatArrayOf(hue, saturation, brightness)))
+    }
+
+    val quickShades = remember {
+        listOf(
+            Color(0xFF1A1A1A),
+            Color(0xFFF5F0E6),
+            Color(0xFFF9E79F),
+            Color(0xFFC8B6FF),
+            Color(0xFFF4C2C2),
+            Color(0xFFB88C9E),
+            Color(0xFF8C5365),
+            Color(0xFF9CAF88),
+            Color(0xFF556B2F),
+            Color(0xFF87CEEB),
+            Color(0xFF1D3557),
+            Color(0xFF8B4513),
+            Color(0xFF722F37),
+            Color(0xFFD4AF37)
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        title = { Text("Pick Colour Shade") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = previewColor,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier.size(44.dp)
+                    ) {}
+                    Column {
+                        Text(
+                            text = "Selected Shade",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = colorToHex(previewColor),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    quickShades.forEach { preset ->
+                        Surface(
+                            shape = CircleShape,
+                            color = preset,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .size(30.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    val hsv = FloatArray(3)
+                                    android.graphics.Color.colorToHSV(
+                                        android.graphics.Color.rgb(
+                                            (preset.red * 255).toInt(),
+                                            (preset.green * 255).toInt(),
+                                            (preset.blue * 255).toInt()
+                                        ),
+                                        hsv
+                                    )
+                                    hue = hsv[0]
+                                    saturation = hsv[1]
+                                    brightness = hsv[2]
+                                }
+                        ) {}
+                    }
+                }
+
+                Column {
+                    Text("Hue", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = hue,
+                        onValueChange = { hue = it },
+                        valueRange = 0f..360f
+                    )
+                    Text("Richness", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = saturation,
+                        onValueChange = { saturation = it },
+                        valueRange = 0f..1f
+                    )
+                    Text("Brightness", style = MaterialTheme.typography.labelSmall)
+                    Slider(
+                        value = brightness,
+                        onValueChange = { brightness = it },
+                        valueRange = 0f..1f
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSelectShade(previewColor) },
+                modifier = Modifier.testTag("admin_shade_confirm_button")
+            ) {
+                Text("Use Shade")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+private fun AdminProductPhotoSlot(
+    label: String,
+    pickedUri: Uri?,
+    existingBase64: String,
+    sampleDrawableRes: Int?,
+    enabled: Boolean,
+    testTag: String,
+    onPickClick: () -> Unit,
+    onClearClick: (() -> Unit)?,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val pickedBitmap = remember(pickedUri) {
+        pickedUri?.let { uri ->
+            try {
+                context.contentResolver.openInputStream(uri)?.use {
+                    BitmapFactory.decodeStream(it)?.asImageBitmap()
+                }
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+    val existingBitmap = remember(existingBase64) {
+        if (existingBase64.isNotBlank()) {
+            ImageCompressionUtil.decodeBase64DataUrl(existingBase64)?.asImageBitmap()
+        } else {
+            null
+        }
+    }
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.small,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(110.dp)
+                .clip(MaterialTheme.shapes.small)
+                .clickable(enabled = enabled) { onPickClick() }
+                .testTag(testTag)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                when {
+                    pickedBitmap != null -> Image(
+                        bitmap = pickedBitmap,
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    existingBitmap != null -> Image(
+                        bitmap = existingBitmap,
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    sampleDrawableRes != null -> Image(
+                        painter = painterResource(id = sampleDrawableRes),
+                        contentDescription = label,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    else -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.AddPhotoAlternate,
+                            contentDescription = "Upload $label",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Upload",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                if (onClearClick != null && enabled) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .minimumInteractiveComponentSize()
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { onClearClick() }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Remove $label",
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -1149,6 +1674,61 @@ fun AdminAnnouncementEditorSection(
 }
 
 @Composable
+fun AdminPaymentSettingsEditorSection(
+    paymentSettings: PaymentSettingsConfig,
+    isSubmitting: Boolean,
+    onSavePaymentSettings: (upiId: String, merchantName: String) -> Unit
+) {
+    var upiId by remember(paymentSettings.upiId) { mutableStateOf(paymentSettings.upiId) }
+    var merchantName by remember(paymentSettings.merchantName) {
+        mutableStateOf(paymentSettings.merchantName.ifBlank { "ZENVY" })
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = "Payment Settings",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Text(
+            text = "Enter your UPI ID and name for Online UPI Checkout. Saved live to Firebase.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        OutlinedTextField(
+            value = upiId,
+            onValueChange = { upiId = it },
+            label = { Text("UPI ID") },
+            placeholder = { Text("e.g. name@okhdfcbank") },
+            singleLine = true,
+            enabled = !isSubmitting,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_upi_id_input")
+        )
+
+        OutlinedTextField(
+            value = merchantName,
+            onValueChange = { merchantName = it },
+            label = { Text("Your Name / Store Name") },
+            placeholder = { Text("e.g. ZENVY") },
+            singleLine = true,
+            enabled = !isSubmitting,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("admin_upi_name_input")
+        )
+
+        SaveAdminSectionButton(
+            isSubmitting = isSubmitting,
+            testTag = "admin_save_payment_settings_button",
+            onClick = { onSavePaymentSettings(upiId, merchantName) }
+        )
+    }
+}
+
+@Composable
 private fun SaveAdminSectionButton(
     isSubmitting: Boolean,
     testTag: String,
@@ -1178,3 +1758,4 @@ private fun SaveAdminSectionButton(
         }
     }
 }
+

@@ -23,6 +23,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -64,13 +66,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.model.ColorSwatch
 import com.example.data.model.ProductDetailModel
 import com.example.data.model.formatInr
 import com.example.ui.components.FastCachedBase64Image
@@ -92,7 +98,9 @@ fun ProductDetailScreen(
     onOpenBagClick: () -> Unit
 ) {
     var selectedSize by remember(product.wishlistId) { mutableStateOf(product.defaultSize) }
-    var selectedSwatch by remember(product.wishlistId) { mutableStateOf(product.swatches.first()) }
+    val requiresColorSelection = product.swatches.isNotEmpty()
+    var selectedSwatch by remember(product.wishlistId) { mutableStateOf<ColorSwatch?>(null) }
+    var colorSelectionError by remember(product.wishlistId) { mutableStateOf<String?>(null) }
     var quantity by remember(product.wishlistId) { mutableIntStateOf(1) }
     var showSizeGuide by remember { mutableStateOf(false) }
     var justAdded by remember { mutableStateOf(false) }
@@ -127,8 +135,9 @@ fun ProductDetailScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val colorSummary = selectedSwatch?.name?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
                         Text(
-                            text = "Size $selectedSize · Qty $quantity",
+                            text = "Size $selectedSize$colorSummary · Qty $quantity",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -146,16 +155,26 @@ fun ProductDetailScreen(
                     ) {
                         OutlinedButton(
                             onClick = {
-                                onAddToCart(selectedSize, selectedSwatch.name, quantity)
-                                justAdded = true
-                                coroutineScope.launch {
-                                    snackbarHostState.currentSnackbarData?.dismiss()
-                                    val res = snackbarHostState.showSnackbar(
-                                        message = "${product.title} ($selectedSize x$quantity) added to cart",
-                                        actionLabel = "View Bag"
-                                    )
-                                    if (res == SnackbarResult.ActionPerformed) {
-                                        onOpenBagClick()
+                                if (requiresColorSelection && selectedSwatch == null) {
+                                    colorSelectionError = "Please select a colour"
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar("Please select a colour")
+                                    }
+                                } else {
+                                    colorSelectionError = null
+                                    val chosenColorName = selectedSwatch?.name.orEmpty()
+                                    onAddToCart(selectedSize, chosenColorName, quantity)
+                                    justAdded = true
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        val res = snackbarHostState.showSnackbar(
+                                            message = "${product.title} ($selectedSize x$quantity) added to cart",
+                                            actionLabel = "View Bag"
+                                        )
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            onOpenBagClick()
+                                        }
                                     }
                                 }
                             },
@@ -202,7 +221,16 @@ fun ProductDetailScreen(
 
                         Button(
                             onClick = {
-                                onBuyNow(selectedSize, selectedSwatch.name, quantity)
+                                if (requiresColorSelection && selectedSwatch == null) {
+                                    colorSelectionError = "Please select a colour"
+                                    coroutineScope.launch {
+                                        snackbarHostState.currentSnackbarData?.dismiss()
+                                        snackbarHostState.showSnackbar("Please select a colour")
+                                    }
+                                } else {
+                                    colorSelectionError = null
+                                    onBuyNow(selectedSize, selectedSwatch?.name.orEmpty(), quantity)
+                                }
                             },
                             enabled = product.inStock,
                             shape = RoundedCornerShape(50),
@@ -231,7 +259,18 @@ fun ProductDetailScreen(
                 .padding(bottom = innerPadding.calculateBottomPadding())
                 .verticalScroll(rememberScrollState())
         ) {
-            // Big Product Image
+            // Big Product Image (swipeable when 2-3 images exist)
+            val remoteGallery = remember(product.wishlistId, product.galleryImagesBase64, product.imageBase64) {
+                product.galleryImagesBase64.ifEmpty {
+                    listOfNotNull(product.imageBase64?.takeIf { it.isNotBlank() })
+                }
+            }
+            val detailPagerState = if (product.imageRes == null && remoteGallery.size > 1) {
+                rememberPagerState(pageCount = { remoteGallery.size })
+            } else {
+                null
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -244,17 +283,42 @@ fun ProductDetailScreen(
                         FastCachedDrawableImage(
                             drawableResId = product.imageRes,
                             contentDescription = product.title,
-                            maxWidthPx = 420,
+                            maxWidthPx = 800,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopCenter,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    !product.imageBase64.isNullOrBlank() -> {
+                    remoteGallery.size > 1 && detailPagerState != null -> {
+                        HorizontalPager(
+                            state = detailPagerState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("detail_image_pager")
+                        ) { page ->
+                            FastCachedBase64Image(
+                                dataUrl = remoteGallery[page],
+                                contentDescription = "${product.title} photo ${page + 1}",
+                                maxWidthPx = 800,
+                                contentScale = ContentScale.Crop,
+                                alignment = Alignment.TopCenter,
+                                modifier = Modifier.fillMaxSize(),
+                                fallbackContent = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Image,
+                                        contentDescription = product.title,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(64.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    remoteGallery.isNotEmpty() -> {
                         FastCachedBase64Image(
-                            dataUrl = product.imageBase64,
+                            dataUrl = remoteGallery.first(),
                             contentDescription = product.title,
-                            maxWidthPx = 420,
+                            maxWidthPx = 800,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopCenter,
                             modifier = Modifier.fillMaxSize(),
@@ -332,6 +396,33 @@ fun ProductDetailScreen(
                 }
             }
 
+            if (detailPagerState != null && remoteGallery.size > 1) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(remoteGallery.size) { index ->
+                        val active = detailPagerState.currentPage == index
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .size(if (active) 8.dp else 6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    }
+                                )
+                        )
+                    }
+                }
+            }
+
             Column(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 20.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -405,33 +496,82 @@ fun ProductDetailScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                // Colorway Selector (when multiple swatches exist)
-                if (product.swatches.size > 1) {
+                // Colour Selector (hidden automatically for old products without colours)
+                if (product.swatches.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "COLORWAY · ${selectedSwatch.name.uppercase()}",
+                            text = if (selectedSwatch != null) {
+                                "SELECT COLOUR · ${selectedSwatch!!.name.uppercase()}"
+                            } else {
+                                "SELECT COLOUR"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             product.swatches.forEach { swatch ->
                                 val selected = swatch == selectedSwatch
-                                Box(
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(4.dp),
                                     modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .border(
-                                            width = if (selected) 2.dp else 1.dp,
-                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                            shape = CircleShape
-                                        )
-                                        .padding(5.dp)
-                                        .clip(CircleShape)
-                                        .background(swatch.color)
-                                        .clickable { selectedSwatch = swatch }
+                                        .width(64.dp)
+                                        .minimumInteractiveComponentSize()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable {
+                                            selectedSwatch = swatch
+                                            colorSelectionError = null
+                                        }
+                                        .padding(vertical = 4.dp)
                                         .testTag("swatch_${swatch.name.lowercase().replace(" ", "_")}")
-                                )
+                                ) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .size(46.dp)
+                                            .clip(CircleShape)
+                                            .then(
+                                                if (selected) {
+                                                    Modifier.border(
+                                                        width = 2.5.dp,
+                                                        color = Color.Black,
+                                                        shape = CircleShape
+                                                    )
+                                                } else {
+                                                    Modifier.border(
+                                                        width = 1.dp,
+                                                        color = MaterialTheme.colorScheme.outline,
+                                                        shape = CircleShape
+                                                    )
+                                                }
+                                            )
+                                            .padding(4.dp)
+                                            .clip(CircleShape)
+                                            .background(swatch.color)
+                                    ) {}
+                                    Text(
+                                        text = swatch.name,
+                                        style = MaterialTheme.typography.labelSmall.copy(
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                        ),
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
+                        }
+                        if (colorSelectionError != null) {
+                            Text(
+                                text = colorSelectionError.orEmpty(),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.testTag("detail_color_error")
+                            )
                         }
                     }
                 }

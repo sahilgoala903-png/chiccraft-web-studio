@@ -1,6 +1,7 @@
 package com.example
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -52,10 +53,17 @@ import androidx.compose.runtime.setValue
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import com.example.ui.components.ZenvyPandaLogoMark
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -198,8 +206,10 @@ fun MaisonEliseApp(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
+    val context = LocalContext.current
     var showPinPrompt by remember { mutableStateOf(false) }
     var adminAlertMessage by remember { mutableStateOf<String?>(null) }
+    var customerAlertMessage by remember { mutableStateOf<String?>(null) }
     var pendingDeleteTarget by remember { mutableStateOf<PendingDeleteTarget?>(null) }
     var pendingBuyNowCheckout by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -344,8 +354,12 @@ fun MaisonEliseApp(
                             },
                             onToggleWishlist = viewModel::toggleWishlist,
                             onAddFirestoreToCart = { remoteProduct ->
-                                viewModel.addFirestoreProductToBag(remoteProduct)
-                                showCartAddedSnackbar(remoteProduct.name)
+                                if (remoteProduct.colors.isNotEmpty()) {
+                                    navController.navigate(StorefrontRoutes.firestoreProductDetail(remoteProduct.id))
+                                } else {
+                                    viewModel.addFirestoreProductToBag(remoteProduct)
+                                    showCartAddedSnackbar(remoteProduct.name)
+                                }
                             },
                             onAddSampleToCart = { product ->
                                 viewModel.addToBag(
@@ -380,8 +394,12 @@ fun MaisonEliseApp(
                             },
                             onToggleWishlist = viewModel::toggleWishlist,
                             onAddFirestoreToCart = { remoteProduct ->
-                                viewModel.addFirestoreProductToBag(remoteProduct)
-                                showCartAddedSnackbar(remoteProduct.name)
+                                if (remoteProduct.colors.isNotEmpty()) {
+                                    navController.navigate(StorefrontRoutes.firestoreProductDetail(remoteProduct.id))
+                                } else {
+                                    viewModel.addFirestoreProductToBag(remoteProduct)
+                                    showCartAddedSnackbar(remoteProduct.name)
+                                }
                             },
                             onAddSampleToCart = { product ->
                                 viewModel.addToBag(
@@ -449,6 +467,30 @@ fun MaisonEliseApp(
                                 } else if (viewModel.findProduct(orderItem.productId) != null) {
                                     navController.navigate(StorefrontRoutes.productDetail(orderItem.productId))
                                 }
+                            },
+                            onCancelOrder = { order ->
+                                viewModel.cancelCustomerOrder(
+                                    order = order,
+                                    onSuccess = { msg -> customerAlertMessage = msg },
+                                    onError = { err -> customerAlertMessage = err }
+                                )
+                            },
+                            onReturnOrder = { order, reason ->
+                                viewModel.requestOrderReturn(
+                                    order = order,
+                                    reason = reason,
+                                    onSuccess = { msg -> customerAlertMessage = msg },
+                                    onError = { err -> customerAlertMessage = err }
+                                )
+                            },
+                            onExchangeOrder = { order, newSize, reason ->
+                                viewModel.requestOrderExchange(
+                                    order = order,
+                                    newSize = newSize,
+                                    reason = reason,
+                                    onSuccess = { msg -> customerAlertMessage = msg },
+                                    onError = { err -> customerAlertMessage = err }
+                                )
                             }
                         )
                     }
@@ -476,7 +518,30 @@ fun MaisonEliseApp(
                             onClearPromo = viewModel::clearPromoCode,
                             onSelectDeliveryTier = viewModel::selectDeliveryTier,
                             onSelectPaymentMethod = viewModel::selectPaymentMethod,
-                            onPlaceOrder = viewModel::placeOrder,
+                            onPlaceOrder = { customerName, phone, address, city, stateName, pinCode, onSheetClose ->
+                                viewModel.placeOrder(
+                                    customerName = customerName,
+                                    phone = phone,
+                                    address = address,
+                                    city = city,
+                                    state = stateName,
+                                    pinCode = pinCode,
+                                    onSavedAndOpenWhatsApp = { waText ->
+                                        onSheetClose()
+                                        try {
+                                            val waIntent = Intent(
+                                                Intent.ACTION_VIEW,
+                                                Uri.parse("https://wa.me/?text=${Uri.encode(waText)}")
+                                            )
+                                            context.startActivity(waIntent)
+                                        } catch (_: Exception) {
+                                        }
+                                    },
+                                    onError = { err ->
+                                        customerAlertMessage = err
+                                    }
+                                )
+                            },
                             onDismissConfirmation = viewModel::dismissOrderConfirmation
                         )
                     }
@@ -541,24 +606,30 @@ fun MaisonEliseApp(
         AdminPanelSheet(
             isSubmitting = uiState.isSubmittingAdminProduct,
             storeConfig = uiState.storeConfig,
+            paymentSettings = uiState.paymentSettings,
             firestoreProducts = uiState.firestoreProducts,
             sampleProducts = uiState.products,
             adminOrders = uiState.adminOrders,
             unseenOrdersCount = uiState.unseenAdminOrdersCount,
             onDismiss = viewModel::closeAdminPanel,
             onLogout = viewModel::logoutAdmin,
-            onSaveProduct = { editingId, promotingSample, existingImg, photoUri, name, price, oldPrice, desc, cat, sizes, inStock, resetForm ->
+            onSaveProduct = { editingId, promotingSample, existingImg, existingImg2, existingImg3, photoUri, photoUri2, photoUri3, name, price, oldPrice, desc, cat, sizes, colors, inStock, resetForm ->
                 viewModel.saveProductFromAdmin(
                     editingFirestoreId = editingId,
                     promotingSampleProduct = promotingSample,
                     existingImageBase64 = existingImg,
+                    existingImage2Base64 = existingImg2,
+                    existingImage3Base64 = existingImg3,
                     photoUri = photoUri,
+                    photoUri2 = photoUri2,
+                    photoUri3 = photoUri3,
                     name = name,
                     price = price,
                     oldPrice = oldPrice,
                     description = desc,
                     category = cat,
                     sizes = sizes,
+                    colors = colors,
                     inStock = inStock,
                     onSuccess = { msg ->
                         resetForm()
@@ -641,8 +712,31 @@ fun MaisonEliseApp(
                     onError = { err -> adminAlertMessage = err }
                 )
             },
+            onSavePaymentSettings = { upiId, merchantName ->
+                viewModel.savePaymentSettingsConfig(
+                    upiId = upiId,
+                    merchantName = merchantName,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
             onMarkOrderSeen = viewModel::markAdminOrderSeen,
-            onMarkAllOrdersSeen = viewModel::markAllAdminOrdersSeen
+            onMarkAllOrdersSeen = viewModel::markAllAdminOrdersSeen,
+            onUpdateOrderStatus = { order, newStatus ->
+                viewModel.updateAdminOrderStatus(
+                    order = order,
+                    newStatus = newStatus,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onMarkPaymentReceived = { order ->
+                viewModel.markAdminOrderPaymentReceived(
+                    order = order,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            }
         )
     }
 
@@ -679,6 +773,36 @@ fun MaisonEliseApp(
             logoImageBase64 = uiState.storeConfig.logoImageBase64,
             appName = uiState.storeConfig.appName,
             onDismiss = { adminAlertMessage = null }
+        )
+    }
+
+    val customerMsg = customerAlertMessage
+    if (customerMsg != null) {
+        AlertDialog(
+            onDismissRequest = { customerAlertMessage = null },
+            containerColor = MaterialTheme.colorScheme.surface,
+            title = {
+                Row(
+                    verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ZenvyPandaLogoMark(
+                        logoImageBase64 = uiState.storeConfig.logoImageBase64,
+                        contentDescription = "${uiState.storeConfig.appName} logo",
+                        modifier = Modifier.size(34.dp)
+                    )
+                    Text(uiState.storeConfig.appName.ifBlank { "ZENVY" })
+                }
+            },
+            text = { Text(customerMsg) },
+            confirmButton = {
+                Button(
+                    onClick = { customerAlertMessage = null },
+                    modifier = Modifier.testTag("customer_alert_ok")
+                ) {
+                    Text("OK")
+                }
+            }
         )
     }
 

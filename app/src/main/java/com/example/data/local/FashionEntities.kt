@@ -26,13 +26,25 @@ data class BagItemEntity(
 @Entity(tableName = "orders")
 data class OrderEntity(
     @PrimaryKey val orderNumber: String,
+    val firestoreDocId: String = "",
     val customerName: String,
+    val phone: String = "",
+    val address: String = "",
+    val city: String = "",
+    val state: String = "",
+    val pinCode: String = "",
     val itemCount: Int,
     val totalPayableInr: Int,
     val deliveryLabel: String,
     val paymentMethodTitle: String,
+    val paymentMethod: String = "COD",
+    val paymentStatus: String = "Pay on Delivery",
     val status: String,
-    val orderedAtMillis: Long
+    val orderedAtMillis: Long,
+    val deliveredAtMillis: Long = 0L,
+    val requestType: String = "",
+    val requestReason: String = "",
+    val exchangeSize: String = ""
 )
 
 @Entity(tableName = "order_items")

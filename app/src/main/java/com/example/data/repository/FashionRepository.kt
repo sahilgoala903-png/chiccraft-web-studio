@@ -13,6 +13,8 @@ import com.example.data.model.CustomerOrderItem
 import com.example.data.model.FashionProduct
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
+import com.example.data.model.PaymentSettingsConfig
+import com.example.data.model.ProductColorOption
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.defaultStoreCategories
@@ -94,15 +96,32 @@ class FashionRepository(
     val orders: Flow<List<CustomerOrder>> = dao.observeOrders()
         .map { list ->
             list.map { relation ->
+                val normalizedStatus = if (relation.order.status.equals("Order Placed", ignoreCase = true)) {
+                    "Pending"
+                } else {
+                    relation.order.status
+                }
                 CustomerOrder(
                     orderNumber = relation.order.orderNumber,
+                    firestoreDocId = relation.order.firestoreDocId,
                     customerName = relation.order.customerName,
+                    phone = relation.order.phone,
+                    address = relation.order.address,
+                    city = relation.order.city,
+                    state = relation.order.state,
+                    pinCode = relation.order.pinCode,
                     itemCount = relation.order.itemCount,
                     totalPayableInr = relation.order.totalPayableInr,
                     deliveryLabel = relation.order.deliveryLabel,
                     paymentMethodTitle = relation.order.paymentMethodTitle,
-                    status = relation.order.status,
+                    paymentMethod = relation.order.paymentMethod,
+                    paymentStatus = relation.order.paymentStatus,
+                    status = normalizedStatus,
                     orderedAtMillis = relation.order.orderedAtMillis,
+                    deliveredAtMillis = relation.order.deliveredAtMillis,
+                    requestType = relation.order.requestType,
+                    requestReason = relation.order.requestReason,
+                    exchangeSize = relation.order.exchangeSize,
                     items = relation.items.map { item ->
                         val resolvedImageRes = FashionCatalog.findProduct(item.productId)?.imageRes ?: item.imageRes
                         CustomerOrderItem(
@@ -157,6 +176,18 @@ class FashionRepository(
     fun readCachedWelcomeEnabled(): Boolean =
         prefs.getBoolean(KEY_CACHED_WELCOME_ENABLED, true)
 
+    fun saveCachedPaymentSettings(config: PaymentSettingsConfig) {
+        prefs.edit()
+            .putString(KEY_CACHED_UPI_ID, config.upiId)
+            .putString(KEY_CACHED_MERCHANT_NAME, config.merchantName)
+            .apply()
+    }
+
+    fun loadCachedPaymentSettings(): PaymentSettingsConfig = PaymentSettingsConfig(
+        upiId = prefs.getString(KEY_CACHED_UPI_ID, "") ?: "",
+        merchantName = (prefs.getString(KEY_CACHED_MERCHANT_NAME, "ZENVY") ?: "ZENVY").ifBlank { "ZENVY" }
+    )
+
     suspend fun saveCachedProducts(products: List<FirestoreProduct>) = withContext(Dispatchers.IO) {
         try {
             val arr = JSONArray()
@@ -168,10 +199,22 @@ class FashionRepository(
                     put("oldPrice", p.oldPrice)
                     put("size", p.size)
                     put("sizes", JSONArray(p.sizes))
+                    val colorsArr = JSONArray()
+                    p.colors.forEach { c ->
+                        colorsArr.put(
+                            JSONObject().apply {
+                                put("name", c.name)
+                                put("colorCode", c.colorCode)
+                            }
+                        )
+                    }
+                    put("colors", colorsArr)
                     put("category", p.category)
                     put("description", p.description)
                     put("inStock", p.inStock)
                     put("image", p.image)
+                    put("image2", p.image2)
+                    put("image3", p.image3)
                 }
                 arr.put(obj)
             }
@@ -197,6 +240,20 @@ class FashionRepository(
                 } else {
                     listOf("M", "L", "XL")
                 }
+                val colorsArr = obj.optJSONArray("colors")
+                val colors = if (colorsArr != null && colorsArr.length() > 0) {
+                    (0 until colorsArr.length()).mapNotNull { idx ->
+                        val cObj = colorsArr.optJSONObject(idx) ?: return@mapNotNull null
+                        val cName = cObj.optString("name").trim()
+                        if (cName.isBlank()) return@mapNotNull null
+                        ProductColorOption(
+                            name = cName,
+                            colorCode = cObj.optString("colorCode", "#1A1A1A").ifBlank { "#1A1A1A" }
+                        )
+                    }
+                } else {
+                    emptyList()
+                }
                 result.add(
                     FirestoreProduct(
                         id = obj.optString("id"),
@@ -205,10 +262,13 @@ class FashionRepository(
                         oldPrice = obj.optString("oldPrice"),
                         size = obj.optString("size"),
                         sizes = sizes,
+                        colors = colors,
                         category = obj.optString("category", "Dresses"),
                         description = obj.optString("description"),
                         inStock = obj.optBoolean("inStock", true),
-                        image = obj.optString("image")
+                        image = obj.optString("image"),
+                        image2 = obj.optString("image2"),
+                        image3 = obj.optString("image3")
                     )
                 )
             }
@@ -339,7 +399,7 @@ class FashionRepository(
     suspend fun addFirestoreProductToBag(
         product: FirestoreProduct,
         size: String = product.size.ifBlank { "M" },
-        colorName: String = "Boutique Edition",
+        colorName: String = "",
         quantity: Int = 1
     ) {
         val qty = quantity.coerceAtLeast(1)
@@ -400,22 +460,38 @@ class FashionRepository(
 
     suspend fun saveOrder(
         orderNumber: String,
+        firestoreDocId: String,
         customerName: String,
+        phone: String,
+        address: String,
+        city: String,
+        state: String,
+        pinCode: String,
         itemCount: Int,
         totalPayableInr: Int,
         deliveryLabel: String,
         paymentMethodTitle: String,
+        paymentMethod: String,
+        paymentStatus: String,
         status: String,
         orderedAtMillis: Long,
         bagItems: List<BagLineItem>
     ) {
         val orderEntity = OrderEntity(
             orderNumber = orderNumber,
+            firestoreDocId = firestoreDocId,
             customerName = customerName,
+            phone = phone,
+            address = address,
+            city = city,
+            state = state,
+            pinCode = pinCode,
             itemCount = itemCount,
             totalPayableInr = totalPayableInr,
             deliveryLabel = deliveryLabel,
             paymentMethodTitle = paymentMethodTitle,
+            paymentMethod = paymentMethod,
+            paymentStatus = paymentStatus,
             status = status,
             orderedAtMillis = orderedAtMillis
         )
@@ -435,11 +511,29 @@ class FashionRepository(
         dao.insertOrderWithItems(orderEntity, itemEntities)
     }
 
+    suspend fun updateLocalOrderStatusAndRequest(
+        orderNumber: String,
+        status: String,
+        requestType: String,
+        requestReason: String,
+        exchangeSize: String
+    ) {
+        dao.updateOrderRequest(
+            orderNumber = orderNumber,
+            status = status,
+            requestType = requestType,
+            requestReason = requestReason,
+            exchangeSize = exchangeSize
+        )
+    }
+
     companion object {
         private const val KEY_DELETED_SAMPLE_IDS = "deleted_sample_ids"
         private const val KEY_SEEN_ORDER_IDS = "seen_admin_order_ids"
         private const val KEY_CACHED_APP_NAME = "cached_brand_app_name"
         private const val KEY_CACHED_LOGO_BASE64 = "cached_brand_logo_base64"
         private const val KEY_CACHED_WELCOME_ENABLED = "cached_welcome_enabled"
+        private const val KEY_CACHED_UPI_ID = "cached_upi_id"
+        private const val KEY_CACHED_MERCHANT_NAME = "cached_merchant_name"
     }
 }

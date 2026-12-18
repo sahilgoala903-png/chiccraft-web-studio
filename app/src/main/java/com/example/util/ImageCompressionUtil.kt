@@ -46,9 +46,9 @@ object ImageCompressionUtil {
     suspend fun compressUriToJpegDataUrl(
         context: Context,
         uri: Uri,
-        maxWidthPx: Int = 520,
-        qualityPercent: Int = 66,
-        targetMaxBytes: Int = 68_000
+        maxWidthPx: Int = 800,
+        qualityPercent: Int = 72,
+        targetMaxBytes: Int = 220_000
     ): Result<String> = withContext(Dispatchers.IO) {
         try {
             val resolver = context.contentResolver
@@ -81,9 +81,13 @@ object ImageCompressionUtil {
                 val targetHeight = (decoded.height * (maxWidthPx.toFloat() / decoded.width.toFloat()))
                     .roundToInt()
                     .coerceAtLeast(1)
-                Bitmap.createScaledBitmap(decoded, maxWidthPx, targetHeight, true).also {
-                    if (it != decoded) decoded.recycle()
-                }
+                val outBmp = Bitmap.createBitmap(maxWidthPx, targetHeight, Bitmap.Config.ARGB_8888)
+                val canvas = android.graphics.Canvas(outBmp)
+                val destRect = android.graphics.Rect(0, 0, maxWidthPx, targetHeight)
+                val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(decoded, null, destRect, paint)
+                decoded.recycle()
+                outBmp
             } else {
                 decoded
             }

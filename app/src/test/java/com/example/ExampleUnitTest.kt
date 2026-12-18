@@ -85,4 +85,197 @@ class ExampleUnitTest {
         assertTrue(config.announcementEnabled)
         assertTrue(config.categories.size >= 4)
     }
+
+    @Test
+    fun firestoreProductGalleryExposesNonBlankImages() {
+        val prod = FirestoreProduct(
+            id = "doc_multi",
+            name = "Silk Midi Dress",
+            price = "2499",
+            size = "M, L, XL",
+            image = "data:image/jpeg;base64,img1",
+            image2 = "",
+            image3 = "data:image/jpeg;base64,img3"
+        )
+        assertEquals(2, prod.allImages.size)
+        assertEquals(listOf("data:image/jpeg;base64,img1", "data:image/jpeg;base64,img3"), prod.allImages)
+        val detail = prod.toDetailModel()
+        assertEquals(2, detail.galleryImagesBase64.size)
+    }
+
+    @Test
+    fun checkoutValidatorEnforcesAllFieldRulesWithExactMessages() {
+        val invalid = com.example.data.model.CheckoutValidator.validateAll(
+            name = "Al",
+            phone = "987654321",
+            address = "Short addr",
+            city = "",
+            state = "  ",
+            pinCode = "12345"
+        )
+        assertTrue(invalid.hasAnyError)
+        assertEquals("Please enter your full name", invalid.nameError)
+        assertEquals("Please enter a correct 10 digit phone number", invalid.phoneError)
+        assertEquals("Wrong PIN code. Please enter 6 digit PIN code", invalid.pinCodeError)
+        assertEquals("Please enter full address with house number and area", invalid.addressError)
+        assertEquals("Please enter your city", invalid.cityError)
+        assertEquals("Please enter your state", invalid.stateError)
+
+        val valid = com.example.data.model.CheckoutValidator.validateAll(
+            name = "Aarav Sharma",
+            phone = "9876543210",
+            address = "Flat 402, Lotus Residency, MG Road",
+            city = "Mumbai",
+            state = "Maharashtra",
+            pinCode = "400001"
+        )
+        assertEquals(false, valid.hasAnyError)
+    }
+
+    @Test
+    fun customerOrderCancelReturnExchangeEligibilityWorks() {
+        val now = 1_700_000_000_000L
+        val threeDaysAgo = now - (3L * 24 * 60 * 60 * 1000)
+        val tenDaysAgo = now - (10L * 24 * 60 * 60 * 1000)
+
+        fun orderWith(status: String, deliveredAt: Long = 0L) = com.example.data.model.CustomerOrder(
+            orderNumber = "ZV-10001",
+            customerName = "Diya",
+            itemCount = 1,
+            totalPayableInr = 1299,
+            deliveryLabel = "Free",
+            paymentMethodTitle = "COD",
+            status = status,
+            orderedAtMillis = tenDaysAgo,
+            deliveredAtMillis = deliveredAt,
+            items = emptyList()
+        )
+
+        assertTrue(orderWith("Pending").canCancel())
+        assertTrue(orderWith("Confirmed").canCancel())
+        assertEquals(false, orderWith("Shipped").canCancel())
+        assertEquals(false, orderWith("Delivered").canCancel())
+
+        assertTrue(orderWith("Delivered", threeDaysAgo).canReturnOrExchange(now))
+        assertEquals(false, orderWith("Delivered", tenDaysAgo).canReturnOrExchange(now))
+        assertEquals(false, orderWith("Pending", threeDaysAgo).canReturnOrExchange(now))
+    }
+
+    @Test
+    fun productColorHexParsingAndLegacyCompatibilityWork() {
+        val lavender = com.example.data.model.parseColorHex("#E6E6FA")
+        assertEquals("#E6E6FA", com.example.data.model.colorToHex(lavender))
+        assertEquals(
+            androidx.compose.ui.graphics.Color.Black,
+            com.example.data.model.parseColorHex("not-a-hex", androidx.compose.ui.graphics.Color.Black)
+        )
+
+        val coloredProduct = FirestoreProduct(
+            id = "doc_colored",
+            name = "Pleated Maxi",
+            price = "1899",
+            size = "M, L, XL",
+            image = "",
+            colors = listOf(
+                com.example.data.model.ProductColorOption("Black", "#111111"),
+                com.example.data.model.ProductColorOption("Lavender", "#E6E6FA"),
+                com.example.data.model.ProductColorOption("Butter Yellow", "#FFF3B0")
+            )
+        ).toDetailModel()
+
+        assertEquals(3, coloredProduct.swatches.size)
+        assertEquals(listOf("Black", "Lavender", "Butter Yellow"), coloredProduct.swatches.map { it.name })
+
+        val legacyProduct = FirestoreProduct(
+            id = "doc_legacy",
+            name = "Classic Tee",
+            price = "799",
+            size = "M, L, XL",
+            image = "",
+            colors = emptyList()
+        ).toDetailModel()
+
+        assertTrue(legacyProduct.swatches.isEmpty())
+    }
+
+    @Test
+    fun resolveKnownColorHexMatchesAllRequestedFashionShadesAndRejectsUnknown() {
+        val expectedNames = listOf(
+            "Black", "White", "Red", "Pink", "Baby Pink", "Hot Pink",
+            "Blue", "Sky Blue", "Navy Blue", "Green", "Sage Green", "Olive",
+            "Mint", "Yellow", "Butter Yellow", "Mustard", "Orange", "Peach",
+            "Purple", "Lavender", "Lilac", "Brown", "Beige", "Cream",
+            "Khaki", "Grey", "Maroon", "Wine", "Golden", "Silver",
+            "Turquoise", "Teal", "Coral", "Rose Gold", "Off White",
+            "Charcoal", "Denim Blue"
+        )
+        expectedNames.forEach { name ->
+            val hex = com.example.data.model.resolveKnownColorHex(name)
+            assertNotNull("Expected auto shade for $name", hex)
+            assertTrue("Expected #RRGGBB hex for $name, got $hex", hex!!.startsWith("#") && hex.length == 7)
+            assertEquals(hex, com.example.data.model.resolveKnownColorHex("  ${name.lowercase()}  "))
+        }
+        assertEquals(null, com.example.data.model.resolveKnownColorHex("Unicorn Sparkle"))
+        assertEquals(null, com.example.data.model.resolveKnownColorHex("   "))
+    }
+
+    @Test
+    fun buildUpiPaymentUriFormatsMerchantAndTotalAmount() {
+        assertEquals(
+            "upi://pay?pa=merchant@okhdfcbank&pn=ZENVY&am=1499&cu=INR&tn=ZENVY%20Order",
+            com.example.data.model.buildUpiPaymentUri("  merchant@okhdfcbank ", 1499)
+        )
+        assertEquals(
+            "upi://pay?pa=shop@upi&pn=ZENVY&am=0&cu=INR&tn=ZENVY%20Order",
+            com.example.data.model.buildUpiPaymentUri("shop@upi", -50)
+        )
+    }
+
+    @Test
+    fun paymentSettingsAndOrderPaymentFieldsHaveExpectedDefaults() {
+        val defaults = com.example.data.model.PaymentSettingsConfig()
+        assertEquals("", defaults.upiId)
+        assertEquals("ZENVY", defaults.merchantName)
+
+        assertEquals("COD", com.example.ui.viewmodel.PaymentMethod.CASH_ON_DELIVERY.code)
+        assertEquals("Cash on Delivery", com.example.ui.viewmodel.PaymentMethod.CASH_ON_DELIVERY.title)
+        assertEquals("UPI", com.example.ui.viewmodel.PaymentMethod.PAY_ONLINE_UPI.code)
+        assertEquals("Pay Online (UPI)", com.example.ui.viewmodel.PaymentMethod.PAY_ONLINE_UPI.title)
+
+        val codOrder = com.example.data.model.CustomerOrder(
+            orderNumber = "ZV-20001",
+            customerName = "Riya",
+            itemCount = 1,
+            totalPayableInr = 1299,
+            deliveryLabel = "Free",
+            paymentMethodTitle = "Cash on Delivery",
+            status = "Pending",
+            orderedAtMillis = 1_700_000_000_000L,
+            items = emptyList()
+        )
+        assertEquals("COD", codOrder.paymentMethod)
+        assertEquals("Pay on Delivery", codOrder.paymentStatus)
+
+        val upiFirestoreOrder = com.example.data.model.FirestoreOrder(
+            id = "ord_1",
+            orderNumber = "ZV-20002",
+            customerName = "Ananya",
+            phone = "9876543210",
+            address = "12 Park Street, Kolkata",
+            productName = "Silk Midi Dress",
+            image = "",
+            size = "M",
+            quantity = 1,
+            price = 2499,
+            total = 2499,
+            date = "18 Dec 2026",
+            orderedAtMillis = 1_700_000_000_000L,
+            status = "Pending",
+            paymentMethod = "UPI",
+            paymentStatus = "Payment Verification Pending",
+            seenByAdmin = false
+        )
+        assertEquals("UPI", upiFirestoreOrder.paymentMethod)
+        assertEquals("Payment Verification Pending", upiFirestoreOrder.paymentStatus)
+    }
 }

@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -339,6 +341,10 @@ fun LiveFirestoreProductCard(
         }
     }
 
+    val galleryImages = remember(product.image, product.image2, product.image3) {
+        product.allImages
+    }
+
     LaunchedEffect(justAdded) {
         if (justAdded) {
             delay(1400)
@@ -357,6 +363,12 @@ fun LiveFirestoreProductCard(
             .testTag("firestore_product_card_${product.id}")
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
+            val pagerState = if (galleryImages.size > 1) {
+                rememberPagerState(pageCount = { galleryImages.size })
+            } else {
+                null
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -364,14 +376,51 @@ fun LiveFirestoreProductCard(
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surface)
             ) {
-                if (product.image.isNotBlank()) {
-                    FastCachedBase64Image(
-                        dataUrl = product.image,
-                        contentDescription = product.name,
-                        maxWidthPx = 420,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                        fallbackContent = {
+                when {
+                    galleryImages.size > 1 && pagerState != null -> {
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.fillMaxSize()
+                        ) { page ->
+                            FastCachedBase64Image(
+                                dataUrl = galleryImages[page],
+                                contentDescription = "${product.name} photo ${page + 1}",
+                                maxWidthPx = 420,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                                fallbackContent = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Image,
+                                        contentDescription = product.name,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(36.dp)
+                                    )
+                                }
+                            )
+                        }
+                    }
+                    galleryImages.isNotEmpty() -> {
+                        FastCachedBase64Image(
+                            dataUrl = galleryImages.first(),
+                            contentDescription = product.name,
+                            maxWidthPx = 420,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = product.name,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(36.dp)
+                                )
+                            }
+                        )
+                    }
+                    else -> {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
                             Icon(
                                 imageVector = Icons.Outlined.Image,
                                 contentDescription = product.name,
@@ -379,18 +428,6 @@ fun LiveFirestoreProductCard(
                                 modifier = Modifier.size(36.dp)
                             )
                         }
-                    )
-                } else {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Image,
-                            contentDescription = product.name,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(36.dp)
-                        )
                     }
                 }
 
@@ -415,6 +452,32 @@ fun LiveFirestoreProductCard(
                         },
                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
+                }
+            }
+
+            if (pagerState != null && galleryImages.size > 1) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    repeat(galleryImages.size) { index ->
+                        val active = pagerState.currentPage == index
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 3.dp)
+                                .size(if (active) 7.dp else 5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (active) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.outline
+                                    }
+                                )
+                        )
+                    }
                 }
             }
 
@@ -482,7 +545,9 @@ fun LiveFirestoreProductCard(
                 onClick = {
                     if (product.inStock) {
                         onAddToCartClick()
-                        justAdded = true
+                        if (product.colors.isEmpty()) {
+                            justAdded = true
+                        }
                     }
                 },
                 enabled = product.inStock,

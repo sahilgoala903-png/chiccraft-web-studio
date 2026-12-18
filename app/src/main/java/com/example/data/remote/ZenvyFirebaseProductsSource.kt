@@ -5,6 +5,8 @@ import android.util.Log
 import com.example.data.model.FirestoreOrder
 import com.example.data.model.FirestoreOrderItem
 import com.example.data.model.FirestoreProduct
+import com.example.data.model.PaymentSettingsConfig
+import com.example.data.model.ProductColorOption
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.defaultStoreCategories
@@ -99,10 +101,23 @@ class ZenvyFirebaseProductsSource(context: Context) {
                             .filter { it.isNotBlank() && !it.equals("Free Size", ignoreCase = true) }
                         if (parsed.isNotEmpty()) parsed.distinct() else listOf("M", "L", "XL")
                     }
+                    val rawColors = (doc.get("colors") as? List<*>)
+                        ?.mapNotNull { entry ->
+                            val map = entry as? Map<*, *> ?: return@mapNotNull null
+                            val cName = (map["name"] as? String)?.trim().orEmpty()
+                            if (cName.isBlank()) return@mapNotNull null
+                            val cCode = (map["colorCode"] as? String)
+                                ?: (map["hexCode"] as? String)
+                                ?: (map["code"] as? String)
+                                ?: "#1A1A1A"
+                            ProductColorOption(name = cName, colorCode = cCode.trim().ifBlank { "#1A1A1A" })
+                        }.orEmpty()
                     val category = doc.getString("category")?.trim().orEmpty().ifBlank { "Dresses" }
                     val description = doc.getString("description")?.trim().orEmpty()
                     val inStock = doc.getBoolean("inStock") ?: true
                     val image = doc.getString("image")?.trim().orEmpty()
+                    val image2 = doc.getString("image2")?.trim().orEmpty()
+                    val image3 = doc.getString("image3")?.trim().orEmpty()
                     if (name.isEmpty() && image.isEmpty()) {
                         null
                     } else {
@@ -113,10 +128,13 @@ class ZenvyFirebaseProductsSource(context: Context) {
                             oldPrice = oldPrice,
                             size = size.ifBlank { resolvedSizes.joinToString(", ") },
                             sizes = resolvedSizes,
+                            colors = rawColors,
                             category = category,
                             description = description,
                             inStock = inStock,
-                            image = image
+                            image = image,
+                            image2 = image2,
+                            image3 = image3
                         )
                     }
                 }
@@ -224,6 +242,58 @@ class ZenvyFirebaseProductsSource(context: Context) {
         }
     }
 
+    fun observePaymentSettings(): Flow<PaymentSettingsConfig> = callbackFlow {
+        val registration = firestore.collection("settings")
+            .document("payment")
+            .addSnapshotListener(MetadataChanges.INCLUDE) { doc, error ->
+                if (error != null) {
+                    Log.e(TAG, "settings/payment onSnapshot error: ${error.code} - ${error.message}", error)
+                    close(error)
+                    return@addSnapshotListener
+                }
+                if (doc == null || !doc.exists()) {
+                    trySend(PaymentSettingsConfig())
+                    return@addSnapshotListener
+                }
+                val upiId = doc.getString("upiId")?.trim().orEmpty()
+                val merchantName = doc.getString("name")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: doc.getString("merchantName")?.trim()?.takeIf { it.isNotBlank() }
+                    ?: "ZENVY"
+                trySend(PaymentSettingsConfig(upiId = upiId, merchantName = merchantName))
+            }
+        awaitClose { registration.remove() }
+    }.retryWhen { cause, _ ->
+        if (cause is CancellationException) {
+            false
+        } else {
+            Log.w(TAG, "Reconnecting settings/payment listener after error: ${cause.message}")
+            delay(3_000L)
+            true
+        }
+    }
+
+    suspend fun savePaymentSettings(upiId: String, merchantName: String): Result<Unit> {
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "upiId" to upiId.trim(),
+                "name" to merchantName.trim().ifBlank { "ZENVY" },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            awaitServerTask(
+                firestore.collection("settings")
+                    .document("payment")
+                    .set(payload, SetOptions.merge())
+            )
+            Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase save timed out. Please check your internet connection and try again.", tce))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(Exception(formatFirebaseError(e, "Failed to save payment settings in Firebase"), e))
+        }
+    }
+
     fun observeOrders(): Flow<List<FirestoreOrder>> = callbackFlow {
         val registration = firestore.collection("orders")
             .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
@@ -257,12 +327,21 @@ class ZenvyFirebaseProductsSource(context: Context) {
                     if (customerName.isEmpty() && productName.isEmpty() && parsedItems.isEmpty()) {
                         null
                     } else {
+                        val rawStatus = doc.getString("status").orEmpty().ifBlank { "Pending" }
+                        val normalizedStatus = if (rawStatus.equals("Order Placed", ignoreCase = true)) {
+                            "Pending"
+                        } else {
+                            rawStatus
+                        }
                         FirestoreOrder(
                             id = doc.id,
                             orderNumber = doc.getString("orderNumber").orEmpty(),
                             customerName = customerName.ifBlank { "Customer" },
                             phone = doc.getString("phone").orEmpty(),
                             address = doc.getString("address").orEmpty(),
+                            city = doc.getString("city").orEmpty(),
+                            state = doc.getString("state").orEmpty(),
+                            pinCode = doc.getString("pinCode").orEmpty(),
                             productName = productName.ifBlank {
                                 parsedItems.joinToString(", ") { it.productName }
                             },
@@ -270,6 +349,14 @@ class ZenvyFirebaseProductsSource(context: Context) {
                                 .ifBlank { parsedItems.firstOrNull()?.image.orEmpty() },
                             size = doc.getString("size").orEmpty()
                                 .ifBlank { parsedItems.joinToString(", ") { it.size } },
+                            colorName = doc.getString("colorName").orEmpty()
+                                .ifBlank { doc.getString("color").orEmpty() }
+                                .ifBlank {
+                                    parsedItems.map { it.colorName }
+                                        .filter { it.isNotBlank() }
+                                        .distinct()
+                                        .joinToString(", ")
+                                },
                             quantity = doc.getLong("quantity")?.toInt()
                                 ?: parsedItems.sumOf { it.quantity }.coerceAtLeast(1),
                             price = doc.getLong("price")?.toInt()
@@ -277,8 +364,17 @@ class ZenvyFirebaseProductsSource(context: Context) {
                             total = doc.getLong("total")?.toInt() ?: 0,
                             date = doc.getString("date").orEmpty(),
                             orderedAtMillis = doc.getLong("orderedAtMillis") ?: 0L,
-                            status = doc.getString("status").orEmpty().ifBlank { "Order Placed" },
+                            deliveredAtMillis = doc.getLong("deliveredAtMillis") ?: 0L,
+                            status = normalizedStatus,
+                            paymentMethod = doc.getString("paymentMethod")?.trim().orEmpty().ifBlank { "COD" },
+                            paymentStatus = doc.getString("paymentStatus")?.trim().orEmpty().ifBlank {
+                                val pm = doc.getString("paymentMethod")?.trim().orEmpty()
+                                if (pm.equals("UPI", ignoreCase = true)) "Payment Verification Pending" else "Pay on Delivery"
+                            },
                             seenByAdmin = doc.getBoolean("seenByAdmin") ?: false,
+                            requestType = doc.getString("requestType").orEmpty(),
+                            requestReason = doc.getString("requestReason").orEmpty(),
+                            exchangeSize = doc.getString("exchangeSize").orEmpty(),
                             items = parsedItems
                         )
                     }
@@ -301,11 +397,16 @@ class ZenvyFirebaseProductsSource(context: Context) {
         customerName: String,
         phone: String,
         address: String,
+        city: String,
+        state: String,
+        pinCode: String,
         dateLabel: String,
         orderedAtMillis: Long,
         totalPayableInr: Int,
+        paymentMethod: String = "COD",
+        paymentStatus: String = "Pay on Delivery",
         items: List<FirestoreOrderItem>
-    ): Result<Unit> {
+    ): Result<String> {
         return try {
             val primaryName = when {
                 items.size == 1 -> items.first().productName
@@ -314,6 +415,10 @@ class ZenvyFirebaseProductsSource(context: Context) {
             }
             val primaryImage = items.firstOrNull { it.image.isNotBlank() }?.image.orEmpty()
             val joinedSizes = items.map { it.size }.distinct().joinToString(", ")
+            val joinedColors = items.map { it.colorName.trim() }
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(", ")
             val totalQty = items.sumOf { it.quantity }.coerceAtLeast(1)
             val primaryPrice = items.firstOrNull()?.price ?: totalPayableInr
 
@@ -334,27 +439,130 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 "customerName" to customerName.trim(),
                 "phone" to phone.trim(),
                 "address" to address.trim(),
+                "city" to city.trim(),
+                "state" to state.trim(),
+                "pinCode" to pinCode.trim(),
                 "productName" to primaryName,
                 "image" to primaryImage,
                 "size" to joinedSizes,
+                "colorName" to joinedColors,
+                "color" to joinedColors,
                 "quantity" to totalQty,
                 "price" to primaryPrice,
                 "total" to totalPayableInr,
                 "date" to dateLabel,
                 "orderedAtMillis" to orderedAtMillis,
-                "status" to "Order Placed",
+                "deliveredAtMillis" to 0L,
+                "status" to "Pending",
+                "paymentMethod" to paymentMethod,
+                "paymentStatus" to paymentStatus,
                 "seenByAdmin" to false,
+                "requestType" to "",
+                "requestReason" to "",
+                "exchangeSize" to "",
                 "createdAt" to FieldValue.serverTimestamp(),
                 "items" to serializedItems
             )
-            awaitServerTask(firestore.collection("orders").add(payload))
-            Result.success(Unit)
+            val docRef = awaitServerTask(firestore.collection("orders").add(payload))
+            Result.success(docRef.id)
         } catch (tce: TimeoutCancellationException) {
-            Result.failure(Exception("Firebase order sync timed out.", tce))
+            Result.failure(Exception("Firebase order save timed out. Please check your internet connection.", tce))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             Result.failure(Exception(formatFirebaseError(e, "Failed to save order in Firebase"), e))
+        }
+    }
+
+    private suspend fun resolveOrderDocId(firestoreDocId: String, orderNumber: String): String {
+        if (firestoreDocId.isNotBlank()) return firestoreDocId
+        if (orderNumber.isBlank()) throw IllegalStateException("Order identifier missing")
+        val querySnap = awaitServerTask(
+            firestore.collection("orders")
+                .whereEqualTo("orderNumber", orderNumber)
+                .limit(1)
+                .get()
+        )
+        return querySnap.documents.firstOrNull()?.id
+            ?: throw IllegalStateException("Order $orderNumber not found in Firebase")
+    }
+
+    suspend fun updateOrderStatus(
+        firestoreDocId: String,
+        orderNumber: String,
+        newStatus: String
+    ): Result<Unit> {
+        return try {
+            val docId = resolveOrderDocId(firestoreDocId, orderNumber)
+            val updates = hashMapOf<String, Any>(
+                "status" to newStatus,
+                "seenByAdmin" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newStatus.equals("Delivered", ignoreCase = true)) {
+                updates["deliveredAtMillis"] = System.currentTimeMillis()
+            }
+            awaitServerTask(firestore.collection("orders").document(docId).set(updates, SetOptions.merge()))
+            Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase update timed out. Please check your internet connection.", tce))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(Exception(formatFirebaseError(e, "Failed to update order status in Firebase"), e))
+        }
+    }
+
+    suspend fun markOrderPaymentReceived(
+        firestoreDocId: String,
+        orderNumber: String
+    ): Result<Unit> {
+        return try {
+            val docId = resolveOrderDocId(firestoreDocId, orderNumber)
+            val updates = hashMapOf<String, Any>(
+                "paymentStatus" to "Paid",
+                "status" to "Confirmed",
+                "seenByAdmin" to true,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            awaitServerTask(firestore.collection("orders").document(docId).set(updates, SetOptions.merge()))
+            Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase update timed out. Please check your internet connection.", tce))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(Exception(formatFirebaseError(e, "Failed to confirm payment in Firebase"), e))
+        }
+    }
+
+    suspend fun submitOrderRequest(
+        firestoreDocId: String,
+        orderNumber: String,
+        newStatus: String,
+        requestType: String,
+        requestReason: String,
+        exchangeSize: String = ""
+    ): Result<Unit> {
+        return try {
+            val docId = resolveOrderDocId(firestoreDocId, orderNumber)
+            val updates = hashMapOf<String, Any>(
+                "status" to newStatus,
+                "requestType" to requestType,
+                "requestReason" to requestReason.trim(),
+                "exchangeSize" to exchangeSize.trim(),
+                "requestedAtMillis" to System.currentTimeMillis(),
+                "seenByAdmin" to false,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            awaitServerTask(firestore.collection("orders").document(docId).set(updates, SetOptions.merge()))
+            Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase request timed out. Please check your internet connection.", tce))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(Exception(formatFirebaseError(e, "Failed to update order in Firebase"), e))
         }
     }
 
@@ -396,8 +604,11 @@ class ZenvyFirebaseProductsSource(context: Context) {
         description: String = "",
         category: String = "Dresses",
         sizes: List<String> = listOf("M", "L", "XL"),
+        colors: List<ProductColorOption> = emptyList(),
         inStock: Boolean = true,
-        imageDataUrl: String
+        imageDataUrl: String,
+        image2DataUrl: String = "",
+        image3DataUrl: String = ""
     ): Result<Unit> {
         return try {
             val trimmedPrice = price.trim()
@@ -406,6 +617,14 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 ?: trimmedPrice
 
             val effectiveSizes = sizes.ifEmpty { listOf("M", "L", "XL") }
+            val serializedColors = colors.mapNotNull { option ->
+                val trimmedName = option.name.trim()
+                if (trimmedName.isBlank()) null
+                else hashMapOf(
+                    "name" to trimmedName,
+                    "colorCode" to option.colorCode.trim().ifBlank { "#1A1A1A" }
+                )
+            }
             val payload = hashMapOf<String, Any>(
                 "name" to name.trim(),
                 "price" to priceValue,
@@ -414,8 +633,11 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 "category" to category.trim().ifBlank { "Dresses" },
                 "size" to effectiveSizes.joinToString(", "),
                 "sizes" to effectiveSizes,
+                "colors" to serializedColors,
                 "inStock" to inStock,
                 "image" to imageDataUrl,
+                "image2" to image2DataUrl,
+                "image3" to image3DataUrl,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -438,8 +660,11 @@ class ZenvyFirebaseProductsSource(context: Context) {
         description: String,
         category: String,
         sizes: List<String>,
+        colors: List<ProductColorOption> = emptyList(),
         inStock: Boolean,
-        imageDataUrl: String
+        imageDataUrl: String,
+        image2DataUrl: String = "",
+        image3DataUrl: String = ""
     ): Result<Unit> {
         return try {
             val trimmedPrice = price.trim()
@@ -448,6 +673,14 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 ?: trimmedPrice
 
             val effectiveSizes = sizes.ifEmpty { listOf("M", "L", "XL") }
+            val serializedColors = colors.mapNotNull { option ->
+                val trimmedName = option.name.trim()
+                if (trimmedName.isBlank()) null
+                else hashMapOf(
+                    "name" to trimmedName,
+                    "colorCode" to option.colorCode.trim().ifBlank { "#1A1A1A" }
+                )
+            }
             val payload = hashMapOf<String, Any>(
                 "name" to name.trim(),
                 "price" to priceValue,
@@ -456,8 +689,11 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 "category" to category.trim().ifBlank { "Dresses" },
                 "size" to effectiveSizes.joinToString(", "),
                 "sizes" to effectiveSizes,
+                "colors" to serializedColors,
                 "inStock" to inStock,
                 "image" to imageDataUrl,
+                "image2" to image2DataUrl,
+                "image3" to image3DataUrl,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             awaitServerTask(

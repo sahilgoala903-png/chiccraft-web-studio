@@ -2,6 +2,7 @@ package com.example.data.model
 
 import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import java.text.NumberFormat
 import java.util.Locale
 
@@ -18,6 +19,83 @@ fun parsePriceInr(raw: String): Int {
     return match?.value?.toIntOrNull() ?: 0
 }
 
+fun parseColorHex(hexCode: String, fallback: Color = Color(0xFF1A1A1A)): Color {
+    val cleaned = hexCode.trim().removePrefix("#")
+    if (cleaned.length != 6 && cleaned.length != 8) return fallback
+    val parsed = cleaned.toLongOrNull(16) ?: return fallback
+    val argb = if (cleaned.length == 6) (0xFF000000L or parsed) else parsed
+    return Color(argb.toInt())
+}
+
+fun colorToHex(color: Color): String {
+    val rgb = color.toArgb() and 0xFFFFFF
+    return String.format(Locale.ENGLISH, "#%06X", rgb)
+}
+
+private val KNOWN_PRODUCT_COLORS: Map<String, String> = mapOf(
+    "black" to "#000000",
+    "white" to "#FFFFFF",
+    "red" to "#D32F2F",
+    "pink" to "#F06292",
+    "baby pink" to "#F8BBD0",
+    "hot pink" to "#FF1493",
+    "blue" to "#1E88E5",
+    "sky blue" to "#87CEEB",
+    "navy blue" to "#1B2A4A",
+    "green" to "#2E7D32",
+    "sage green" to "#9CAF88",
+    "olive" to "#6B8E23",
+    "mint" to "#98E2C6",
+    "yellow" to "#FDD835",
+    "butter yellow" to "#FFF3B0",
+    "mustard" to "#D4A017",
+    "orange" to "#FB8C00",
+    "peach" to "#FFCBA4",
+    "purple" to "#7B1FA2",
+    "lavender" to "#C8B6FF",
+    "lilac" to "#D8BFD8",
+    "brown" to "#6D4C41",
+    "beige" to "#E6D7C3",
+    "cream" to "#FFFDD0",
+    "khaki" to "#C3B091",
+    "grey" to "#808080",
+    "maroon" to "#800000",
+    "wine" to "#722F37",
+    "golden" to "#D4AF37",
+    "silver" to "#C0C0C0",
+    "turquoise" to "#40E0D0",
+    "teal" to "#008080",
+    "coral" to "#FF7F50",
+    "rose gold" to "#B76E79",
+    "off white" to "#FAF9F6",
+    "charcoal" to "#36454F",
+    "denim blue" to "#2E5894"
+)
+
+fun resolveKnownColorHex(colorName: String): String? {
+    val normalized = colorName
+        .trim()
+        .lowercase(Locale.ENGLISH)
+        .replace('-', ' ')
+        .replace(Regex("\\s+"), " ")
+    if (normalized.isEmpty()) return null
+    return KNOWN_PRODUCT_COLORS[normalized]
+}
+
+data class PaymentSettingsConfig(
+    val upiId: String = "",
+    val merchantName: String = "ZENVY"
+)
+
+fun buildUpiPaymentUri(
+    upiId: String,
+    totalAmountInr: Int
+): String {
+    val cleanUpi = upiId.trim()
+    val safeAmount = totalAmountInr.coerceAtLeast(0)
+    return "upi://pay?pa=$cleanUpi&pn=ZENVY&am=$safeAmount&cu=INR&tn=ZENVY%20Order"
+}
+
 enum class FashionCategory(val label: String) {
     ALL("All"),
     DRESSES("Dresses"),
@@ -31,6 +109,11 @@ enum class SortOption(val label: String) {
     PRICE_LOW_HIGH("Price: Low to High"),
     PRICE_HIGH_LOW("Price: High to Low")
 }
+
+data class ProductColorOption(
+    val name: String,
+    val colorCode: String
+)
 
 data class ColorSwatch(
     val name: String,
@@ -61,11 +144,17 @@ data class FirestoreProduct(
     val oldPrice: String = "",
     val size: String,
     val sizes: List<String> = listOf("M", "L", "XL"),
+    val colors: List<ProductColorOption> = emptyList(),
     val category: String = "New Arrivals",
     val description: String = "",
     val inStock: Boolean = true,
-    val image: String
-)
+    val image: String,
+    val image2: String = "",
+    val image3: String = ""
+) {
+    val allImages: List<String>
+        get() = listOf(image, image2, image3).filter { it.isNotBlank() }
+}
 
 data class StoreCategoryConfig(
     val id: String,
@@ -138,6 +227,7 @@ data class ProductDetailModel(
     val badge: String? = null,
     @DrawableRes val imageRes: Int? = null,
     val imageBase64: String? = null,
+    val galleryImagesBase64: List<String> = emptyList(),
     val description: String,
     val fabricComposition: String,
     val careNote: String,
@@ -160,6 +250,7 @@ fun FashionProduct.toDetailModel(): ProductDetailModel = ProductDetailModel(
     badge = badge,
     imageRes = imageRes,
     imageBase64 = null,
+    galleryImagesBase64 = emptyList(),
     description = description,
     fabricComposition = fabricComposition,
     careNote = careNote,
@@ -195,6 +286,7 @@ fun FirestoreProduct.toDetailModel(): ProductDetailModel {
         badge = if (!inStock) "Out of Stock" else "New Arrival",
         imageRes = null,
         imageBase64 = image,
+        galleryImagesBase64 = allImages,
         description = description.ifBlank {
             "Crafted for effortless everyday style, the ${name.ifBlank { "boutique piece" }} combines a soft, comfortable fit with clean minimalist tailoring designed to pair seamlessly across your wardrobe."
         },
@@ -203,7 +295,17 @@ fun FirestoreProduct.toDetailModel(): ProductDetailModel {
         fitNote = "Available in ${effectiveSizes.joinToString(", ")}",
         sizes = effectiveSizes,
         defaultSize = preferredDefault,
-        swatches = listOf(ColorSwatch("Boutique Edition", Color(0xFF1A1A1A))),
+        swatches = colors.mapNotNull { option ->
+            val trimmedName = option.name.trim()
+            if (trimmedName.isBlank()) {
+                null
+            } else {
+                val resolvedHex = option.colorCode.ifBlank {
+                    resolveKnownColorHex(trimmedName).orEmpty()
+                }
+                ColorSwatch(trimmedName, parseColorHex(resolvedHex))
+            }
+        },
         sampleProduct = null,
         firestoreProduct = this
     )
@@ -222,15 +324,40 @@ data class CustomerOrderItem(
 
 data class CustomerOrder(
     val orderNumber: String,
+    val firestoreDocId: String = "",
     val customerName: String,
+    val phone: String = "",
+    val address: String = "",
+    val city: String = "",
+    val state: String = "",
+    val pinCode: String = "",
     val itemCount: Int,
     val totalPayableInr: Int,
     val deliveryLabel: String,
     val paymentMethodTitle: String,
+    val paymentMethod: String = "COD",
+    val paymentStatus: String = "Pay on Delivery",
     val status: String,
     val orderedAtMillis: Long,
+    val deliveredAtMillis: Long = 0L,
+    val requestType: String = "",
+    val requestReason: String = "",
+    val exchangeSize: String = "",
     val items: List<CustomerOrderItem>
-)
+) {
+    fun canCancel(): Boolean =
+        status.equals("Pending", ignoreCase = true) ||
+            status.equals("Confirmed", ignoreCase = true) ||
+            status.equals("Order Placed", ignoreCase = true)
+
+    fun canReturnOrExchange(nowMillis: Long = System.currentTimeMillis()): Boolean {
+        if (!status.equals("Delivered", ignoreCase = true)) return false
+        val referenceMillis = if (deliveredAtMillis > 0L) deliveredAtMillis else orderedAtMillis
+        if (referenceMillis <= 0L) return true
+        val sevenDaysMillis = 7L * 24L * 60L * 60L * 1000L
+        return (nowMillis - referenceMillis) in 0L..sevenDaysMillis
+    }
+}
 
 data class FirestoreOrderItem(
     val productId: String = "",
@@ -248,15 +375,99 @@ data class FirestoreOrder(
     val customerName: String,
     val phone: String,
     val address: String,
+    val city: String = "",
+    val state: String = "",
+    val pinCode: String = "",
     val productName: String,
     val image: String,
     val size: String,
+    val colorName: String = "",
     val quantity: Int,
     val price: Int,
     val total: Int,
     val date: String,
     val orderedAtMillis: Long,
+    val deliveredAtMillis: Long = 0L,
     val status: String,
+    val paymentMethod: String = "COD",
+    val paymentStatus: String = "Pay on Delivery",
     val seenByAdmin: Boolean,
+    val requestType: String = "",
+    val requestReason: String = "",
+    val exchangeSize: String = "",
     val items: List<FirestoreOrderItem> = emptyList()
 )
+
+data class CheckoutValidationErrors(
+    val nameError: String? = null,
+    val phoneError: String? = null,
+    val addressError: String? = null,
+    val cityError: String? = null,
+    val stateError: String? = null,
+    val pinCodeError: String? = null
+) {
+    val hasAnyError: Boolean
+        get() = nameError != null ||
+            phoneError != null ||
+            addressError != null ||
+            cityError != null ||
+            stateError != null ||
+            pinCodeError != null
+}
+
+object CheckoutValidator {
+    fun validateName(name: String): String? {
+        val letterCount = name.trim().count { it.isLetter() }
+        return if (letterCount < 3) "Please enter your full name" else null
+    }
+
+    fun validatePhone(phone: String): String? {
+        val trimmed = phone.trim()
+        return if (trimmed.length != 10 || !trimmed.all { it.isDigit() }) {
+            "Please enter a correct 10 digit phone number"
+        } else {
+            null
+        }
+    }
+
+    fun validatePinCode(pinCode: String): String? {
+        val trimmed = pinCode.trim()
+        return if (trimmed.length != 6 || !trimmed.all { it.isDigit() }) {
+            "Wrong PIN code. Please enter 6 digit PIN code"
+        } else {
+            null
+        }
+    }
+
+    fun validateAddress(address: String): String? {
+        val trimmed = address.trim()
+        val hasWords = trimmed.any { it.isLetter() } && (trimmed.contains(' ') || trimmed.contains(','))
+        return if (trimmed.length < 15 || !hasWords) {
+            "Please enter full address with house number and area"
+        } else {
+            null
+        }
+    }
+
+    fun validateCity(city: String): String? =
+        if (city.trim().isEmpty()) "Please enter your city" else null
+
+    fun validateState(state: String): String? =
+        if (state.trim().isEmpty()) "Please enter your state" else null
+
+    fun validateAll(
+        name: String,
+        phone: String,
+        address: String,
+        city: String,
+        state: String,
+        pinCode: String
+    ): CheckoutValidationErrors = CheckoutValidationErrors(
+        nameError = validateName(name),
+        phoneError = validatePhone(phone),
+        addressError = validateAddress(address),
+        cityError = validateCity(city),
+        stateError = validateState(state),
+        pinCodeError = validatePinCode(pinCode)
+    )
+}

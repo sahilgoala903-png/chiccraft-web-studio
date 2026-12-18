@@ -47,6 +47,17 @@ interface FashionDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertOrderItems(items: List<OrderItemEntity>)
 
+    @Query(
+        "UPDATE orders SET status = :status, requestType = :requestType, requestReason = :requestReason, exchangeSize = :exchangeSize WHERE orderNumber = :orderNumber"
+    )
+    suspend fun updateOrderRequest(
+        orderNumber: String,
+        status: String,
+        requestType: String,
+        requestReason: String,
+        exchangeSize: String
+    )
+
     @Transaction
     suspend fun insertOrderWithItems(order: OrderEntity, items: List<OrderItemEntity>) {
         insertOrder(order)

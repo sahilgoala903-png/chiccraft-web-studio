@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,8 +15,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -22,17 +28,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.foundation.background
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Payments
+import androidx.compose.material.icons.outlined.QrCode2
 import androidx.compose.material.icons.outlined.Remove
-import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -57,17 +67,26 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.model.BagLineItem
+import com.example.data.model.CheckoutValidationErrors
+import com.example.data.model.CheckoutValidator
 import com.example.data.model.FashionProduct
+import com.example.data.model.buildUpiPaymentUri
 import com.example.data.model.formatInr
 import com.example.ui.components.CutePandaAnimation
 import com.example.ui.components.EditorialMasthead
@@ -77,6 +96,17 @@ import com.example.ui.viewmodel.DeliveryTier
 import com.example.ui.viewmodel.OrderConfirmation
 import com.example.ui.viewmodel.PaymentMethod
 import com.example.ui.viewmodel.StorefrontUiState
+import com.example.util.QrCodeUtil
+import kotlinx.coroutines.delay
+
+private data class PendingUpiCheckoutAddress(
+    val customerName: String,
+    val phone: String,
+    val street: String,
+    val city: String,
+    val stateName: String,
+    val pinCode: String
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,11 +128,21 @@ fun BagAndCheckoutScreen(
     onClearPromo: () -> Unit,
     onSelectDeliveryTier: (DeliveryTier) -> Unit,
     onSelectPaymentMethod: (PaymentMethod) -> Unit,
-    onPlaceOrder: (customerName: String, phone: String, address: String) -> Unit,
+    onPlaceOrder: (
+        customerName: String,
+        phone: String,
+        address: String,
+        city: String,
+        state: String,
+        pinCode: String,
+        onSheetClose: () -> Unit
+    ) -> Unit,
     onDismissConfirmation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCheckoutSheet by remember { mutableStateOf(false) }
+    var showUpiPaymentScreen by remember { mutableStateOf(false) }
+    var pendingUpiAddress by remember { mutableStateOf<PendingUpiCheckoutAddress?>(null) }
     var promoFeedback by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(autoOpenCheckout, uiState.bagItems.isNotEmpty()) {
@@ -310,7 +350,7 @@ fun BagAndCheckoutScreen(
                             )
                             SummaryRow(
                                 label = "Payment Option",
-                                value = uiState.paymentMethod.title
+                                value = uiState.paymentMethod?.title ?: "Select at checkout"
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                             Row(
@@ -341,7 +381,7 @@ fun BagAndCheckoutScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Cash on Delivery & UPI/Card accepted at checkout",
+                                    text = "Cash on Delivery & Pay Online (UPI) accepted at checkout",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -371,14 +411,17 @@ fun BagAndCheckoutScreen(
 
     if (showCheckoutSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var fullName by remember { mutableStateOf("") }
-        var phone by remember { mutableStateOf("") }
-        var street by remember { mutableStateOf("") }
-        var cityAndPin by remember { mutableStateOf("") }
-        var formError by remember { mutableStateOf<String?>(null) }
+        var fullName by remember { mutableStateOf(pendingUpiAddress?.customerName.orEmpty()) }
+        var phone by remember { mutableStateOf(pendingUpiAddress?.phone.orEmpty()) }
+        var street by remember { mutableStateOf(pendingUpiAddress?.street.orEmpty()) }
+        var city by remember { mutableStateOf(pendingUpiAddress?.city.orEmpty()) }
+        var stateName by remember { mutableStateOf(pendingUpiAddress?.stateName.orEmpty()) }
+        var pinCode by remember { mutableStateOf(pendingUpiAddress?.pinCode.orEmpty()) }
+        var validationErrors by remember { mutableStateOf(CheckoutValidationErrors()) }
+        var paymentMethodError by remember { mutableStateOf<String?>(null) }
 
         ModalBottomSheet(
-            onDismissRequest = { showCheckoutSheet = false },
+            onDismissRequest = { if (!uiState.isPlacingOrder) showCheckoutSheet = false },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface
         ) {
@@ -387,7 +430,7 @@ fun BagAndCheckoutScreen(
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
                     text = "Atelier Express Checkout",
@@ -402,40 +445,113 @@ fun BagAndCheckoutScreen(
 
                 OutlinedTextField(
                     value = fullName,
-                    onValueChange = { fullName = it; formError = null },
+                    onValueChange = {
+                        fullName = it
+                        if (validationErrors.nameError != null) {
+                            validationErrors = validationErrors.copy(nameError = CheckoutValidator.validateName(it))
+                        }
+                    },
                     label = { Text("Recipient Full Name") },
+                    isError = validationErrors.nameError != null,
+                    supportingText = validationErrors.nameError?.let { err -> { Text(err) } },
                     singleLine = true,
+                    enabled = !uiState.isPlacingOrder,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("checkout_name_input")
                 )
                 OutlinedTextField(
                     value = phone,
-                    onValueChange = { phone = it; formError = null },
-                    label = { Text("Phone Number") },
+                    onValueChange = {
+                        phone = it
+                        if (validationErrors.phoneError != null) {
+                            validationErrors = validationErrors.copy(phoneError = CheckoutValidator.validatePhone(it))
+                        }
+                    },
+                    label = { Text("Phone Number (10 digits)") },
+                    isError = validationErrors.phoneError != null,
+                    supportingText = validationErrors.phoneError?.let { err -> { Text(err) } },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    enabled = !uiState.isPlacingOrder,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("checkout_phone_input")
                 )
                 OutlinedTextField(
                     value = street,
-                    onValueChange = { street = it; formError = null },
-                    label = { Text("House / Flat, Street & Landmark") },
-                    singleLine = true,
+                    onValueChange = {
+                        street = it
+                        if (validationErrors.addressError != null) {
+                            validationErrors = validationErrors.copy(addressError = CheckoutValidator.validateAddress(it))
+                        }
+                    },
+                    label = { Text("Full Address (House No., Street & Area)") },
+                    isError = validationErrors.addressError != null,
+                    supportingText = validationErrors.addressError?.let { err -> { Text(err) } },
+                    minLines = 2,
+                    maxLines = 3,
+                    enabled = !uiState.isPlacingOrder,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("checkout_street_input")
                 )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedTextField(
+                        value = city,
+                        onValueChange = {
+                            city = it
+                            if (validationErrors.cityError != null) {
+                                validationErrors = validationErrors.copy(cityError = CheckoutValidator.validateCity(it))
+                            }
+                        },
+                        label = { Text("City") },
+                        isError = validationErrors.cityError != null,
+                        supportingText = validationErrors.cityError?.let { err -> { Text(err) } },
+                        singleLine = true,
+                        enabled = !uiState.isPlacingOrder,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("checkout_city_input")
+                    )
+                    OutlinedTextField(
+                        value = stateName,
+                        onValueChange = {
+                            stateName = it
+                            if (validationErrors.stateError != null) {
+                                validationErrors = validationErrors.copy(stateError = CheckoutValidator.validateState(it))
+                            }
+                        },
+                        label = { Text("State") },
+                        isError = validationErrors.stateError != null,
+                        supportingText = validationErrors.stateError?.let { err -> { Text(err) } },
+                        singleLine = true,
+                        enabled = !uiState.isPlacingOrder,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("checkout_state_input")
+                    )
+                }
                 OutlinedTextField(
-                    value = cityAndPin,
-                    onValueChange = { cityAndPin = it; formError = null },
-                    label = { Text("City, State & PIN Code") },
+                    value = pinCode,
+                    onValueChange = {
+                        pinCode = it
+                        if (validationErrors.pinCodeError != null) {
+                            validationErrors = validationErrors.copy(pinCodeError = CheckoutValidator.validatePinCode(it))
+                        }
+                    },
+                    label = { Text("PIN Code (6 digits)") },
+                    isError = validationErrors.pinCodeError != null,
+                    supportingText = validationErrors.pinCodeError?.let { err -> { Text(err) } },
                     singleLine = true,
+                    enabled = !uiState.isPlacingOrder,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("checkout_city_input")
+                        .testTag("checkout_pincode_input")
                 )
 
                 Text(
@@ -509,12 +625,19 @@ fun BagAndCheckoutScreen(
                         shape = MaterialTheme.shapes.small,
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(
-                            1.dp,
-                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                            width = if (selected || paymentMethodError != null) 1.5.dp else 1.dp,
+                            color = when {
+                                selected -> MaterialTheme.colorScheme.primary
+                                paymentMethodError != null -> MaterialTheme.colorScheme.error
+                                else -> MaterialTheme.colorScheme.outline
+                            }
                         ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectPaymentMethod(method) }
+                            .clickable {
+                                paymentMethodError = null
+                                onSelectPaymentMethod(method)
+                            }
                             .testTag("payment_method_${method.name.lowercase()}")
                     ) {
                         Row(
@@ -523,13 +646,16 @@ fun BagAndCheckoutScreen(
                         ) {
                             RadioButton(
                                 selected = selected,
-                                onClick = { onSelectPaymentMethod(method) }
+                                onClick = {
+                                    paymentMethodError = null
+                                    onSelectPaymentMethod(method)
+                                }
                             )
                             Icon(
                                 imageVector = if (method == PaymentMethod.CASH_ON_DELIVERY) {
                                     Icons.Outlined.Payments
                                 } else {
-                                    Icons.Outlined.CreditCard
+                                    Icons.Outlined.QrCode2
                                 },
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
@@ -553,6 +679,15 @@ fun BagAndCheckoutScreen(
                     }
                 }
 
+                if (paymentMethodError != null) {
+                    Text(
+                        text = paymentMethodError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("checkout_payment_error")
+                    )
+                }
+
                 if (uiState.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
                     Surface(
                         shape = MaterialTheme.shapes.small,
@@ -560,54 +695,452 @@ fun BagAndCheckoutScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Cash on Delivery selected — please keep ${formatInr(uiState.totalInr)} ready (cash or UPI scan) when our courier arrives.",
+                            text = "Cash on Delivery selected — please keep ${formatInr(uiState.totalInr)} ready when our courier arrives.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
                             modifier = Modifier.padding(12.dp)
                         )
                     }
-                }
-
-                if (formError != null) {
-                    Text(
-                        text = formError.orEmpty(),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error
-                    )
+                } else if (uiState.paymentMethod == PaymentMethod.PAY_ONLINE_UPI) {
+                    Surface(
+                        shape = MaterialTheme.shapes.small,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (uiState.paymentSettings.upiId.isNotBlank()) {
+                                "Pay Online (UPI) selected — proceed to scan QR code or pay directly via your UPI app."
+                            } else {
+                                "Online UPI ID is not configured yet. Please select Cash on Delivery or configure UPI in Admin."
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                 }
 
                 Button(
                     onClick = {
-                        if (fullName.isBlank() || phone.isBlank() || street.isBlank() || cityAndPin.isBlank()) {
-                            formError = "Please enter your name, phone number, street address, and PIN code to confirm."
+                        val errors = CheckoutValidator.validateAll(
+                            name = fullName,
+                            phone = phone,
+                            address = street,
+                            city = city,
+                            state = stateName,
+                            pinCode = pinCode
+                        )
+                        validationErrors = errors
+                        val chosenMethod = uiState.paymentMethod
+                        if (chosenMethod == null) {
+                            paymentMethodError = "Please select a payment option"
+                        } else if (chosenMethod == PaymentMethod.PAY_ONLINE_UPI &&
+                            uiState.paymentSettings.upiId.isBlank()
+                        ) {
+                            paymentMethodError = "Online UPI is not set up by store admin yet. Please select Cash on Delivery."
                         } else {
-                            showCheckoutSheet = false
-                            val fullAddress = "${street.trim()}, ${cityAndPin.trim()}"
-                            onPlaceOrder(fullName.trim(), phone.trim(), fullAddress)
+                            paymentMethodError = null
+                        }
+
+                        if (!errors.hasAnyError && chosenMethod != null && paymentMethodError == null) {
+                            if (chosenMethod == PaymentMethod.CASH_ON_DELIVERY) {
+                                onPlaceOrder(
+                                    fullName.trim(),
+                                    phone.trim(),
+                                    street.trim(),
+                                    city.trim(),
+                                    stateName.trim(),
+                                    pinCode.trim()
+                                ) {
+                                    pendingUpiAddress = null
+                                    showCheckoutSheet = false
+                                }
+                            } else {
+                                pendingUpiAddress = PendingUpiCheckoutAddress(
+                                    customerName = fullName.trim(),
+                                    phone = phone.trim(),
+                                    street = street.trim(),
+                                    city = city.trim(),
+                                    stateName = stateName.trim(),
+                                    pinCode = pinCode.trim()
+                                )
+                                showCheckoutSheet = false
+                                showUpiPaymentScreen = true
+                            }
                         }
                     },
+                    enabled = !uiState.isPlacingOrder,
                     shape = RoundedCornerShape(50),
                     contentPadding = PaddingValues(vertical = 15.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("confirm_order_button")
                 ) {
-                    val actionLabel = if (uiState.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
-                        "Place COD Order · ${formatInr(uiState.totalInr)}"
+                    if (uiState.isPlacingOrder) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Placing Order...")
                     } else {
-                        "${stringResource(R.string.action_place_order)} · ${formatInr(uiState.totalInr)}"
+                        val actionLabel = when (uiState.paymentMethod) {
+                            PaymentMethod.CASH_ON_DELIVERY -> "Place COD Order · ${formatInr(uiState.totalInr)}"
+                            PaymentMethod.PAY_ONLINE_UPI -> "Proceed to UPI Payment · ${formatInr(uiState.totalInr)}"
+                            null -> "Continue · ${formatInr(uiState.totalInr)}"
+                        }
+                        Text(actionLabel)
                     }
-                    Text(actionLabel)
                 }
 
                 TextButton(
                     onClick = { showCheckoutSheet = false },
+                    enabled = !uiState.isPlacingOrder,
                     modifier = Modifier.align(Alignment.CenterHorizontally)
                 ) {
                     Text("Return to Bag")
                 }
 
                 Spacer(modifier = Modifier.height(16.dp))
+            }
+        }
+    }
+
+    val upiAddr = pendingUpiAddress
+    if (showUpiPaymentScreen && upiAddr != null) {
+        Dialog(
+            onDismissRequest = {
+                if (!uiState.isPlacingOrder) {
+                    showUpiPaymentScreen = false
+                    showCheckoutSheet = true
+                }
+            },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            UpiPaymentFullScreen(
+                totalAmountInr = uiState.totalInr,
+                adminUpiId = uiState.paymentSettings.upiId,
+                merchantName = uiState.paymentSettings.merchantName,
+                isPlacingOrder = uiState.isPlacingOrder,
+                onBackClick = {
+                    if (!uiState.isPlacingOrder) {
+                        showUpiPaymentScreen = false
+                        showCheckoutSheet = true
+                    }
+                },
+                onIHavePaidClick = {
+                    onPlaceOrder(
+                        upiAddr.customerName,
+                        upiAddr.phone,
+                        upiAddr.street,
+                        upiAddr.city,
+                        upiAddr.stateName,
+                        upiAddr.pinCode
+                    ) {
+                        pendingUpiAddress = null
+                        showUpiPaymentScreen = false
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun UpiPaymentFullScreen(
+    totalAmountInr: Int,
+    adminUpiId: String,
+    merchantName: String,
+    isPlacingOrder: Boolean,
+    onBackClick: () -> Unit,
+    onIHavePaidClick: () -> Unit
+) {
+    val context = LocalContext.current
+    @Suppress("DEPRECATION")
+    val clipboardManager = LocalClipboardManager.current
+    var copiedUpi by remember { mutableStateOf(false) }
+    var upiLaunchError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedUpi) {
+        if (copiedUpi) {
+            delay(2000)
+            copiedUpi = false
+        }
+    }
+
+    val upiUri = remember(adminUpiId, totalAmountInr) {
+        buildUpiPaymentUri(upiId = adminUpiId, totalAmountInr = totalAmountInr)
+    }
+    val qrBitmap = remember(upiUri) {
+        QrCodeUtil.generateQrBitmap(upiUri, sizePx = 560)
+    }
+
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("upi_payment_screen"),
+        color = MaterialTheme.colorScheme.background
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+        ) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    OutlinedButton(
+                        onClick = onBackClick,
+                        enabled = !isPlacingOrder,
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.testTag("upi_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowBack,
+                            contentDescription = "Back",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Back", style = MaterialTheme.typography.labelLarge)
+                    }
+
+                    Text(
+                        text = "Pay Online (UPI)",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Spacer(modifier = Modifier.width(64.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "TOTAL AMOUNT",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = formatInr(totalAmountInr),
+                            style = MaterialTheme.typography.displayMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("upi_total_amount_text")
+                        )
+                        if (merchantName.isNotBlank()) {
+                            Text(
+                                text = "Paying to $merchantName",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Surface(
+                    shape = MaterialTheme.shapes.large,
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Surface(
+                            shape = MaterialTheme.shapes.medium,
+                            color = Color.White,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .size(220.dp)
+                                .testTag("upi_qr_code_box")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(12.dp)
+                            ) {
+                                if (qrBitmap != null) {
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "UPI QR Code for $adminUpiId",
+                                        contentScale = ContentScale.Fit,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Outlined.QrCode2,
+                                        contentDescription = "UPI QR Code",
+                                        tint = Color.Black,
+                                        modifier = Modifier.size(96.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Text(
+                            text = "Scan QR with GPay, PhonePe, Paytm, or any UPI app",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+
+                        Text(
+                            text = "UPI ID",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = adminUpiId,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.testTag("upi_id_display")
+                        )
+
+                        OutlinedButton(
+                            onClick = {
+                                clipboardManager.setText(AnnotatedString(adminUpiId))
+                                copiedUpi = true
+                            },
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 10.dp),
+                            modifier = Modifier.testTag("upi_copy_id_button")
+                        ) {
+                            Icon(
+                                imageVector = if (copiedUpi) Icons.Outlined.Check else Icons.Outlined.ContentCopy,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (copiedUpi) "UPI ID Copied" else "Copy UPI ID",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        upiLaunchError = null
+                        try {
+                            val upiIntent = Intent(Intent.ACTION_VIEW, Uri.parse(upiUri))
+                            context.startActivity(Intent.createChooser(upiIntent, "Pay with UPI"))
+                        } catch (_: Exception) {
+                            upiLaunchError = "No UPI app found on this device. Please scan the QR code or copy the UPI ID."
+                        }
+                    },
+                    enabled = !isPlacingOrder,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(vertical = 16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upi_pay_now_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Payments,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Pay Now · ${formatInr(totalAmountInr)}",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                    )
+                }
+
+                if (upiLaunchError != null) {
+                    Text(
+                        text = upiLaunchError.orEmpty(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Button(
+                    onClick = onIHavePaidClick,
+                    enabled = !isPlacingOrder,
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFF15803D),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(vertical = 15.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("upi_i_have_paid_button")
+                ) {
+                    if (isPlacingOrder) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = Color.White
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Saving Order...")
+                    } else {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "I Have Paid",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.5f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "After payment, press I Have Paid and send payment screenshot on WhatsApp",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(14.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
             }
         }
     }
@@ -772,8 +1305,13 @@ private fun BagItemCard(
                     }
                 }
 
+                val bagMeta = if (item.colorName.isNotBlank()) {
+                    "Colour: ${item.colorName} · Size ${item.size}"
+                } else {
+                    "Size ${item.size}"
+                }
                 Text(
-                    text = "${item.colorName} · Size ${item.size}",
+                    text = bagMeta,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -929,7 +1467,7 @@ private fun OrderConfirmationView(
                     label = if (confirmation.paymentMethod == PaymentMethod.CASH_ON_DELIVERY) {
                         "Payable on Delivery"
                     } else {
-                        "Total Paid"
+                        "Total (UPI Verification Pending)"
                     },
                     value = formatInr(confirmation.totalPayableInr)
                 )

@@ -13,9 +13,11 @@ import com.example.data.model.FirestoreOrder
 import com.example.data.model.FirestoreOrderItem
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
+import com.example.data.model.PaymentSettingsConfig
 import com.example.data.model.SortOption
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
+import com.example.data.model.formatInr
 import com.example.data.model.parsePriceInr
 import com.example.data.remote.ZenvyFirebaseProductsSource
 import com.example.data.repository.FashionRepository
@@ -43,9 +45,9 @@ enum class DeliveryTier(val title: String, val eta: String, val feeInr: Int) {
     EXPRESS("Express Priority Courier", "1–2 business days", 999)
 }
 
-enum class PaymentMethod(val title: String, val subtitle: String) {
-    CASH_ON_DELIVERY("Cash on Delivery", "Pay cash or UPI on doorstep arrival"),
-    ONLINE_UPI_CARD("UPI / Card Online", "Instant payment via UPI, Visa, or RuPay")
+enum class PaymentMethod(val code: String, val title: String, val subtitle: String) {
+    CASH_ON_DELIVERY("COD", "Cash on Delivery", "Pay cash on delivery"),
+    PAY_ONLINE_UPI("UPI", "Pay Online (UPI)", "Instant payment via UPI QR or UPI app")
 }
 
 data class OrderConfirmation(
@@ -59,6 +61,7 @@ data class OrderConfirmation(
 
 data class StorefrontUiState(
     val storeConfig: StoreAppConfig = StoreAppConfig(),
+    val paymentSettings: PaymentSettingsConfig = PaymentSettingsConfig(),
     val products: List<FashionProduct> = emptyList(),
     val filteredProducts: List<FashionProduct> = emptyList(),
     val featuredProducts: List<FashionProduct> = emptyList(),
@@ -75,7 +78,7 @@ data class StorefrontUiState(
     val promoApplied: Boolean = false,
     val discountInr: Int = 0,
     val deliveryTier: DeliveryTier = DeliveryTier.COMPLIMENTARY,
-    val paymentMethod: PaymentMethod = PaymentMethod.CASH_ON_DELIVERY,
+    val paymentMethod: PaymentMethod? = null,
     val shippingFeeInr: Int = 0,
     val standardShippingFeeInr: Int = 0,
     val standardDeliveryEta: String = "3–5 business days",
@@ -86,6 +89,7 @@ data class StorefrontUiState(
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.FEATURED,
     val lastOrderConfirmation: OrderConfirmation? = null,
+    val isPlacingOrder: Boolean = false,
     val isAdminLoggedIn: Boolean = false,
     val showAdminPanel: Boolean = false,
     val isSubmittingAdminProduct: Boolean = false,
@@ -109,8 +113,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
     private val promoCodeInput = MutableStateFlow("")
     private val promoApplied = MutableStateFlow(false)
     private val deliveryTier = MutableStateFlow(DeliveryTier.COMPLIMENTARY)
-    private val paymentMethod = MutableStateFlow(PaymentMethod.CASH_ON_DELIVERY)
+    private val paymentMethod = MutableStateFlow<PaymentMethod?>(null)
     private val lastOrder = MutableStateFlow<OrderConfirmation?>(null)
+    private val isPlacingOrder = MutableStateFlow(false)
     private val isAdminLoggedIn = MutableStateFlow(false)
     private val showAdminPanel = MutableStateFlow(false)
     private val isSubmittingAdminProduct = MutableStateFlow(false)
@@ -125,8 +130,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         val promoInput: String,
         val promoApplied: Boolean,
         val deliveryTier: DeliveryTier,
-        val paymentMethod: PaymentMethod,
-        val lastOrder: OrderConfirmation?
+        val paymentMethod: PaymentMethod?,
+        val lastOrder: OrderConfirmation?,
+        val isPlacingOrder: Boolean
     )
 
     private data class AdminState(
@@ -137,6 +143,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
 
     private data class RemoteSnapshot(
         val storeConfig: StoreAppConfig,
+        val paymentSettings: PaymentSettingsConfig,
         val remoteProducts: List<FirestoreProduct>,
         val adminOrders: List<FirestoreOrder>
     )
@@ -150,9 +157,17 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         promoApplied,
         deliveryTier,
         paymentMethod,
-        lastOrder
-    ) { input, applied, tier, payment, order ->
-        CheckoutPrefs(input, applied, tier, payment, order)
+        lastOrder,
+        isPlacingOrder
+    ) { values ->
+        CheckoutPrefs(
+            promoInput = values[0] as String,
+            promoApplied = values[1] as Boolean,
+            deliveryTier = values[2] as DeliveryTier,
+            paymentMethod = values[3] as PaymentMethod?,
+            lastOrder = values[4] as OrderConfirmation?,
+            isPlacingOrder = values[5] as Boolean
+        )
     }
 
     private val adminFlow = combine(
@@ -165,8 +180,10 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
 
     private val cachedProductsFlow = MutableStateFlow<List<FirestoreProduct>>(emptyList())
     private val cachedConfigFlow = MutableStateFlow<StoreAppConfig?>(null)
+    private val cachedPaymentSettingsFlow = MutableStateFlow(repository.loadCachedPaymentSettings())
     private val hasLiveProductsEmission = MutableStateFlow(false)
     private val hasLiveConfigEmission = MutableStateFlow(false)
+    private val hasLivePaymentSettingsEmission = MutableStateFlow(false)
 
     init {
         viewModelScope.launch(Dispatchers.IO) {
@@ -220,6 +237,17 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         .catch { emit(cachedConfigFlow.value ?: StoreAppConfig()) }
         .onStart { emit(cachedConfigFlow.value ?: StoreAppConfig()) }
 
+    private val livePaymentSettings = firebaseSource.observePaymentSettings()
+        .onEach { paySettings ->
+            hasLivePaymentSettingsEmission.value = true
+            cachedPaymentSettingsFlow.value = paySettings
+            viewModelScope.launch(Dispatchers.IO) {
+                repository.saveCachedPaymentSettings(paySettings)
+            }
+        }
+        .catch { emit(cachedPaymentSettingsFlow.value) }
+        .onStart { emit(cachedPaymentSettingsFlow.value) }
+
     private val liveFirestoreProducts = firebaseSource.observeProducts()
         .onEach { items ->
             hasLiveProductsEmission.value = true
@@ -231,9 +259,11 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         .catch { emit(cachedProductsFlow.value) }
         .onStart { emit(cachedProductsFlow.value) }
 
-    private val liveAdminOrders = combine(
-        isAdminLoggedIn.flatMapLatest { loggedIn ->
-            if (loggedIn) {
+    private val liveOrdersStream = combine(
+        combine(isAdminLoggedIn, repository.orders) { loggedIn, localOrders ->
+            loggedIn || localOrders.isNotEmpty()
+        }.flatMapLatest { shouldListen ->
+            if (shouldListen) {
                 firebaseSource.observeOrders().catch { emit(emptyList()) }
             } else {
                 flowOf(emptyList())
@@ -251,15 +281,17 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     private val remoteFlow = combine(
-        liveStoreConfig,
-        cachedConfigFlow,
+        combine(liveStoreConfig, cachedConfigFlow, livePaymentSettings, cachedPaymentSettingsFlow) { liveCfg, cachedCfg, livePay, cachedPay ->
+            val effectiveConfig = if (!hasLiveConfigEmission.value && cachedCfg != null) cachedCfg else liveCfg
+            val effectivePay = if (!hasLivePaymentSettingsEmission.value) cachedPay else livePay
+            effectiveConfig to effectivePay
+        },
         liveFirestoreProducts,
         cachedProductsFlow,
-        liveAdminOrders
-    ) { liveCfg, cachedCfg, liveProds, cachedProds, ordersList ->
-        val effectiveConfig = if (!hasLiveConfigEmission.value && cachedCfg != null) cachedCfg else liveCfg
+        liveOrdersStream
+    ) { (effectiveConfig, effectivePay), liveProds, cachedProds, ordersList ->
         val effectiveProds = if (!hasLiveProductsEmission.value) cachedProds else liveProds
-        RemoteSnapshot(effectiveConfig, effectiveProds, ordersList)
+        RemoteSnapshot(effectiveConfig, effectivePay, effectiveProds, ordersList)
     }
 
     private val coreStateFlow = combine(
@@ -345,8 +377,29 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             it.label.equals(catFilterName, ignoreCase = true)
         } ?: FashionCategory.ALL
 
+        val remoteByOrderNum = remote.adminOrders.associateBy { it.orderNumber }
+        val remoteByDocId = remote.adminOrders.associateBy { it.id }
+        val syncedCustomerOrders = core.orders.map { local ->
+            val remoteMatch = remoteByDocId[local.firestoreDocId] ?: remoteByOrderNum[local.orderNumber]
+            if (remoteMatch != null) {
+                local.copy(
+                    firestoreDocId = remoteMatch.id.ifBlank { local.firestoreDocId },
+                    status = remoteMatch.status.ifBlank { local.status },
+                    paymentMethod = remoteMatch.paymentMethod.ifBlank { local.paymentMethod },
+                    paymentStatus = remoteMatch.paymentStatus.ifBlank { local.paymentStatus },
+                    deliveredAtMillis = if (remoteMatch.deliveredAtMillis > 0L) remoteMatch.deliveredAtMillis else local.deliveredAtMillis,
+                    requestType = remoteMatch.requestType.ifBlank { local.requestType },
+                    requestReason = remoteMatch.requestReason.ifBlank { local.requestReason },
+                    exchangeSize = remoteMatch.exchangeSize.ifBlank { local.exchangeSize }
+                )
+            } else {
+                local
+            }
+        }
+
         StorefrontUiState(
             storeConfig = config,
+            paymentSettings = remote.paymentSettings,
             products = activeSamples,
             filteredProducts = filteredSamples,
             featuredProducts = activeSamples.filter { it.isFeatured },
@@ -356,7 +409,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             wishlistIds = core.wishlist,
             savedProducts = activeSamples.filter { core.wishlist.contains(it.id) },
             bagItems = core.bag,
-            orders = core.orders,
+            orders = syncedCustomerOrders,
             bagItemCount = core.bag.sumOf { it.quantity },
             subtotalInr = subtotal,
             promoCodeInput = core.checkout.promoInput,
@@ -373,6 +426,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             searchQuery = core.filter.query,
             sortOption = core.filter.sort,
             lastOrderConfirmation = core.checkout.lastOrder,
+            isPlacingOrder = core.checkout.isPlacingOrder,
             isAdminLoggedIn = admin.loggedIn,
             showAdminPanel = admin.panelVisible,
             isSubmittingAdminProduct = admin.submitting,
@@ -412,13 +466,18 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         editingFirestoreId: String?,
         promotingSampleProduct: FashionProduct?,
         existingImageBase64: String,
+        existingImage2Base64: String,
+        existingImage3Base64: String,
         photoUri: Uri?,
+        photoUri2: Uri?,
+        photoUri3: Uri?,
         name: String,
         price: String,
         oldPrice: String,
         description: String,
         category: String,
         sizes: List<String>,
+        colors: List<com.example.data.model.ProductColorOption> = emptyList(),
         inStock: Boolean,
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit
@@ -433,27 +492,57 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 photoUri != null -> ImageCompressionUtil.compressUriToJpegDataUrl(
                     context = getApplication(),
                     uri = photoUri,
-                    maxWidthPx = 480,
-                    qualityPercent = 65,
-                    targetMaxBytes = 58_000
+                    maxWidthPx = 800,
+                    qualityPercent = 72,
+                    targetMaxBytes = 220_000
                 ).getOrElse {
                     isSubmittingAdminProduct.value = false
-                    onError("Unable to process selected photo.")
+                    onError("Unable to process Photo 1.")
                     return@launch
                 }
                 existingImageBase64.isNotBlank() -> existingImageBase64
                 promotingSampleProduct != null -> ImageCompressionUtil.compressDrawableToJpegDataUrl(
                     context = getApplication(),
                     drawableResId = promotingSampleProduct.imageRes,
-                    maxWidthPx = 480,
-                    qualityPercent = 65
+                    maxWidthPx = 800,
+                    qualityPercent = 72
                 ).orEmpty()
                 else -> ""
             }
             if (resolvedImage.isBlank()) {
                 isSubmittingAdminProduct.value = false
-                onError("Please choose a product image.")
+                onError("Please upload Photo 1 (required).")
                 return@launch
+            }
+
+            val resolvedImage2 = when {
+                photoUri2 != null -> ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri2,
+                    maxWidthPx = 800,
+                    qualityPercent = 72,
+                    targetMaxBytes = 220_000
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process Photo 2.")
+                    return@launch
+                }
+                else -> existingImage2Base64
+            }
+
+            val resolvedImage3 = when {
+                photoUri3 != null -> ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri3,
+                    maxWidthPx = 800,
+                    qualityPercent = 72,
+                    targetMaxBytes = 220_000
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process Photo 3.")
+                    return@launch
+                }
+                else -> existingImage3Base64
             }
 
             val result = if (editingFirestoreId != null) {
@@ -465,8 +554,11 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                     description = description,
                     category = category,
                     sizes = sizes,
+                    colors = colors,
                     inStock = inStock,
-                    imageDataUrl = resolvedImage
+                    imageDataUrl = resolvedImage,
+                    image2DataUrl = resolvedImage2,
+                    image3DataUrl = resolvedImage3
                 )
             } else {
                 firebaseSource.addProduct(
@@ -476,8 +568,11 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                     description = description,
                     category = category,
                     sizes = sizes,
+                    colors = colors,
                     inStock = inStock,
-                    imageDataUrl = resolvedImage
+                    imageDataUrl = resolvedImage,
+                    image2DataUrl = resolvedImage2,
+                    image3DataUrl = resolvedImage3
                 )
             }
 
@@ -814,6 +909,38 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun savePaymentSettingsConfig(
+        upiId: String,
+        merchantName: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val trimmedUpi = upiId.trim()
+        val trimmedName = merchantName.trim()
+        if (trimmedUpi.isEmpty() || !trimmedUpi.contains("@") || trimmedUpi.length < 5) {
+            onError("Please enter a valid UPI ID (e.g. name@okhdfcbank).")
+            return
+        }
+        if (trimmedName.isEmpty()) {
+            onError("Please enter your name for UPI payment.")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val result = firebaseSource.savePaymentSettings(
+                upiId = trimmedUpi,
+                merchantName = trimmedName
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess {
+                repository.saveCachedPaymentSettings(PaymentSettingsConfig(trimmedUpi, trimmedName))
+                onSuccess("Saved in Firebase")
+            }.onFailure {
+                onError(it.localizedMessage ?: "Failed to save payment settings in Firebase.")
+            }
+        }
+    }
+
     fun selectCategory(category: FashionCategory) {
         selectedCategoryName.value = category.label
     }
@@ -846,7 +973,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
     fun addFirestoreProductToBag(
         product: FirestoreProduct,
         size: String = product.sizes.firstOrNull() ?: "M",
-        colorName: String = "Boutique Edition",
+        colorName: String = "",
         quantity: Int = 1
     ) {
         if (!product.inStock) return
@@ -934,17 +1061,172 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun placeOrder(customerName: String, phone: String, address: String) {
+    fun updateAdminOrderStatus(
+        order: FirestoreOrder,
+        newStatus: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val result = firebaseSource.updateOrderStatus(
+                firestoreDocId = order.id,
+                orderNumber = order.orderNumber,
+                newStatus = newStatus
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess {
+                repository.markOrderSeenLocally(order.id)
+                onSuccess("Saved in Firebase")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to update order status in Firebase.")
+            }
+        }
+    }
+
+    fun markAdminOrderPaymentReceived(
+        order: FirestoreOrder,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val result = firebaseSource.markOrderPaymentReceived(
+                firestoreDocId = order.id,
+                orderNumber = order.orderNumber
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess {
+                repository.markOrderSeenLocally(order.id)
+                onSuccess("Saved in Firebase")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to mark payment received in Firebase.")
+            }
+        }
+    }
+
+    fun cancelCustomerOrder(
+        order: CustomerOrder,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = firebaseSource.submitOrderRequest(
+                firestoreDocId = order.firestoreDocId,
+                orderNumber = order.orderNumber,
+                newStatus = "Cancelled",
+                requestType = "Cancel",
+                requestReason = "Cancelled by customer"
+            )
+            result.onSuccess {
+                repository.updateLocalOrderStatusAndRequest(
+                    orderNumber = order.orderNumber,
+                    status = "Cancelled",
+                    requestType = "Cancel",
+                    requestReason = "Cancelled by customer",
+                    exchangeSize = ""
+                )
+                onSuccess("Order cancelled")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to cancel order in Firebase.")
+            }
+        }
+    }
+
+    fun requestOrderReturn(
+        order: CustomerOrder,
+        reason: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = firebaseSource.submitOrderRequest(
+                firestoreDocId = order.firestoreDocId,
+                orderNumber = order.orderNumber,
+                newStatus = "Return Requested",
+                requestType = "Return",
+                requestReason = reason
+            )
+            result.onSuccess {
+                repository.updateLocalOrderStatusAndRequest(
+                    orderNumber = order.orderNumber,
+                    status = "Return Requested",
+                    requestType = "Return",
+                    requestReason = reason,
+                    exchangeSize = ""
+                )
+                onSuccess("Request sent. We will contact you on WhatsApp.")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to send return request.")
+            }
+        }
+    }
+
+    fun requestOrderExchange(
+        order: CustomerOrder,
+        newSize: String,
+        reason: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = firebaseSource.submitOrderRequest(
+                firestoreDocId = order.firestoreDocId,
+                orderNumber = order.orderNumber,
+                newStatus = "Exchange Requested",
+                requestType = "Exchange",
+                requestReason = reason,
+                exchangeSize = newSize
+            )
+            result.onSuccess {
+                repository.updateLocalOrderStatusAndRequest(
+                    orderNumber = order.orderNumber,
+                    status = "Exchange Requested",
+                    requestType = "Exchange",
+                    requestReason = reason,
+                    exchangeSize = newSize
+                )
+                onSuccess("Request sent. We will contact you on WhatsApp.")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to send exchange request.")
+            }
+        }
+    }
+
+    fun placeOrder(
+        customerName: String,
+        phone: String,
+        address: String,
+        city: String,
+        state: String,
+        pinCode: String,
+        onSavedAndOpenWhatsApp: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
         val current = uiState.value
-        if (current.bagItems.isEmpty()) return
+        val chosenMethod = current.paymentMethod ?: run {
+            onError("Please select a payment option.")
+            return
+        }
+        if (current.bagItems.isEmpty() || isPlacingOrder.value) return
         val orderNum = "ZV-${(10420..98999).random()}"
-        val resolvedName = customerName.trim().ifBlank { "Valued Guest" }
+        val resolvedName = customerName.trim()
         val resolvedPhone = phone.trim()
         val resolvedAddress = address.trim()
+        val resolvedCity = city.trim()
+        val resolvedState = state.trim()
+        val resolvedPin = pinCode.trim()
+        val fullAddressLine = "$resolvedAddress, $resolvedCity, $resolvedState - $resolvedPin"
         val deliveryLabel = if (current.deliveryTier == DeliveryTier.COMPLIMENTARY) {
             "${current.deliveryTier.title} (${current.standardDeliveryEta})"
         } else {
             "${current.deliveryTier.title} (${current.deliveryTier.eta})"
+        }
+        val paymentMethodCode = chosenMethod.code
+        val paymentStatusValue = if (chosenMethod == PaymentMethod.PAY_ONLINE_UPI) {
+            "Payment Verification Pending"
+        } else {
+            "Pay on Delivery"
         }
         val nowMillis = System.currentTimeMillis()
         val dateLabel = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(nowMillis))
@@ -954,26 +1236,11 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             itemCount = current.bagItemCount,
             totalPayableInr = current.totalInr,
             deliveryLabel = deliveryLabel,
-            paymentMethod = current.paymentMethod
+            paymentMethod = chosenMethod
         )
         val snapshotItems = current.bagItems.toList()
         viewModelScope.launch {
-            repository.saveOrder(
-                orderNumber = orderNum,
-                customerName = resolvedName,
-                itemCount = current.bagItemCount,
-                totalPayableInr = current.totalInr,
-                deliveryLabel = deliveryLabel,
-                paymentMethodTitle = current.paymentMethod.title,
-                status = "Order Placed",
-                orderedAtMillis = nowMillis,
-                bagItems = snapshotItems
-            )
-            repository.clearBag()
-            promoApplied.value = false
-            promoCodeInput.value = ""
-            lastOrder.value = confirmation
-
+            isPlacingOrder.value = true
             val firebaseItems = snapshotItems.map { item ->
                 val resolvedImage = when {
                     !item.imageBase64.isNullOrBlank() -> item.imageBase64
@@ -995,16 +1262,70 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                     price = item.priceInr
                 )
             }
-            firebaseSource.placeOrder(
+
+            val firebaseResult = firebaseSource.placeOrder(
                 orderNumber = orderNum,
                 customerName = resolvedName,
                 phone = resolvedPhone,
                 address = resolvedAddress,
+                city = resolvedCity,
+                state = resolvedState,
+                pinCode = resolvedPin,
                 dateLabel = dateLabel,
                 orderedAtMillis = nowMillis,
                 totalPayableInr = current.totalInr,
+                paymentMethod = paymentMethodCode,
+                paymentStatus = paymentStatusValue,
                 items = firebaseItems
             )
+
+            firebaseResult.onSuccess { firestoreDocId ->
+                repository.saveOrder(
+                    orderNumber = orderNum,
+                    firestoreDocId = firestoreDocId,
+                    customerName = resolvedName,
+                    phone = resolvedPhone,
+                    address = resolvedAddress,
+                    city = resolvedCity,
+                    state = resolvedState,
+                    pinCode = resolvedPin,
+                    itemCount = current.bagItemCount,
+                    totalPayableInr = current.totalInr,
+                    deliveryLabel = deliveryLabel,
+                    paymentMethodTitle = chosenMethod.title,
+                    paymentMethod = paymentMethodCode,
+                    paymentStatus = paymentStatusValue,
+                    status = "Pending",
+                    orderedAtMillis = nowMillis,
+                    bagItems = snapshotItems
+                )
+                repository.clearBag()
+                promoApplied.value = false
+                promoCodeInput.value = ""
+                lastOrder.value = confirmation
+                isPlacingOrder.value = false
+
+                val itemsSummary = snapshotItems.joinToString("\n") { item ->
+                    val colorPart = if (item.colorName.isNotBlank()) ", Colour ${item.colorName}" else ""
+                    "- ${item.title} (Size ${item.size}$colorPart, Qty ${item.quantity}) - ${formatInr(item.lineTotalInr)}"
+                }
+                val waText = buildString {
+                    append("New ${current.storeConfig.appName} Order $orderNum\n")
+                    append("Customer: $resolvedName\n")
+                    append("Phone: $resolvedPhone\n")
+                    append("Address: $fullAddressLine\n")
+                    append("Items:\n$itemsSummary\n")
+                    append("Total: ${formatInr(current.totalInr)}\n")
+                    append("Payment: $paymentMethodCode ($paymentStatusValue)")
+                    if (chosenMethod == PaymentMethod.PAY_ONLINE_UPI) {
+                        append("\nI have paid Rs ${current.totalInr} online. Sending screenshot.")
+                    }
+                }
+                onSavedAndOpenWhatsApp(waText)
+            }.onFailure { err ->
+                isPlacingOrder.value = false
+                onError(err.localizedMessage ?: "Failed to save order in Firebase. Please try again.")
+            }
         }
     }
 
