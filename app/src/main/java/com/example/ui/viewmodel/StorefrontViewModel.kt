@@ -6,21 +6,35 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.FashionDatabase
 import com.example.data.model.BagLineItem
+import com.example.data.model.CustomerOrder
 import com.example.data.model.FashionCategory
 import com.example.data.model.FashionProduct
+import com.example.data.model.FirestoreOrder
+import com.example.data.model.FirestoreOrderItem
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
 import com.example.data.model.SortOption
+import com.example.data.model.StoreAppConfig
+import com.example.data.model.StoreCategoryConfig
+import com.example.data.model.parsePriceInr
 import com.example.data.remote.ZenvyFirebaseProductsSource
 import com.example.data.repository.FashionRepository
 import com.example.util.ImageCompressionUtil
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.UUID
 
 enum class DeliveryTier(val title: String, val eta: String, val feeInr: Int) {
     COMPLIMENTARY("Standard Delivery", "3–5 business days", 0),
@@ -42,14 +56,17 @@ data class OrderConfirmation(
 )
 
 data class StorefrontUiState(
+    val storeConfig: StoreAppConfig = StoreAppConfig(),
     val products: List<FashionProduct> = emptyList(),
     val filteredProducts: List<FashionProduct> = emptyList(),
     val featuredProducts: List<FashionProduct> = emptyList(),
     val firestoreProducts: List<FirestoreProduct> = emptyList(),
+    val filteredFirestoreProducts: List<FirestoreProduct> = emptyList(),
     val lookbookStories: List<LookbookStory> = emptyList(),
     val wishlistIds: Set<String> = emptySet(),
     val savedProducts: List<FashionProduct> = emptyList(),
     val bagItems: List<BagLineItem> = emptyList(),
+    val orders: List<CustomerOrder> = emptyList(),
     val bagItemCount: Int = 0,
     val subtotalInr: Int = 0,
     val promoCodeInput: String = "",
@@ -58,27 +75,33 @@ data class StorefrontUiState(
     val deliveryTier: DeliveryTier = DeliveryTier.COMPLIMENTARY,
     val paymentMethod: PaymentMethod = PaymentMethod.CASH_ON_DELIVERY,
     val shippingFeeInr: Int = 0,
-    val standardShippingFeeInr: Int = 499,
+    val standardShippingFeeInr: Int = 0,
+    val standardDeliveryEta: String = "3–5 business days",
     val totalInr: Int = 0,
-    val freeShippingThresholdInr: Int = 15000,
+    val freeShippingThresholdInr: Int = 0,
     val selectedCategory: FashionCategory = FashionCategory.ALL,
+    val selectedCategoryName: String = "All",
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.FEATURED,
     val lastOrderConfirmation: OrderConfirmation? = null,
     val isAdminLoggedIn: Boolean = false,
     val showAdminPanel: Boolean = false,
-    val isSubmittingAdminProduct: Boolean = false
+    val isSubmittingAdminProduct: Boolean = false,
+    val adminOrders: List<FirestoreOrder> = emptyList(),
+    val unseenAdminOrdersCount: Int = 0
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class StorefrontViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository: FashionRepository = FashionRepository(
-        FashionDatabase.getInstance(application).fashionDao()
+        context = application,
+        dao = FashionDatabase.getInstance(application).fashionDao()
     )
 
     private val firebaseSource = ZenvyFirebaseProductsSource(application)
 
-    private val selectedCategory = MutableStateFlow(FashionCategory.ALL)
+    private val selectedCategoryName = MutableStateFlow("All")
     private val searchQuery = MutableStateFlow("")
     private val sortOption = MutableStateFlow(SortOption.FEATURED)
     private val promoCodeInput = MutableStateFlow("")
@@ -91,7 +114,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
     private val isSubmittingAdminProduct = MutableStateFlow(false)
 
     private data class FilterState(
-        val category: FashionCategory,
+        val categoryName: String,
         val query: String,
         val sort: SortOption
     )
@@ -110,8 +133,14 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         val submitting: Boolean
     )
 
-    private val filterFlow = combine(selectedCategory, searchQuery, sortOption) { cat, q, sort ->
-        FilterState(cat, q, sort)
+    private data class RemoteSnapshot(
+        val storeConfig: StoreAppConfig,
+        val remoteProducts: List<FirestoreProduct>,
+        val adminOrders: List<FirestoreOrder>
+    )
+
+    private val filterFlow = combine(selectedCategoryName, searchQuery, sortOption) { catName, q, sort ->
+        FilterState(catName, q, sort)
     }
 
     private val checkoutFlow = combine(
@@ -132,35 +161,75 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         AdminState(loggedIn, panelVisible, submitting)
     }
 
+    private val liveStoreConfig = firebaseSource.observeStoreConfig()
+        .onEach { repository.cacheBrandAndWelcome(it) }
+        .catch { emit(StoreAppConfig()) }
+
     private val liveFirestoreProducts = firebaseSource.observeProducts()
         .catch { emit(emptyList()) }
+
+    private val liveAdminOrders = combine(
+        isAdminLoggedIn.flatMapLatest { loggedIn ->
+            if (loggedIn) {
+                firebaseSource.observeOrders().catch { emit(emptyList()) }
+            } else {
+                flowOf(emptyList())
+            }
+        },
+        repository.locallySeenOrderIds
+    ) { orders, locallySeenIds ->
+        orders.map { order ->
+            if (order.seenByAdmin || locallySeenIds.contains(order.id)) {
+                order.copy(seenByAdmin = true)
+            } else {
+                order
+            }
+        }
+    }
+
+    private val remoteFlow = combine(
+        liveStoreConfig,
+        liveFirestoreProducts,
+        liveAdminOrders
+    ) { config, remoteProducts, ordersList ->
+        RemoteSnapshot(config, remoteProducts, ordersList)
+    }
 
     private val coreStateFlow = combine(
         repository.wishlistIds,
         repository.bagItems,
+        repository.orders,
         filterFlow,
         checkoutFlow
-    ) { wishlist, bag, filter, checkout ->
-        StorefrontCoreSnapshot(wishlist, bag, filter, checkout)
+    ) { wishlist, bag, orders, filter, checkout ->
+        StorefrontCoreSnapshot(wishlist, bag, orders, filter, checkout)
     }
 
     private data class StorefrontCoreSnapshot(
         val wishlist: Set<String>,
         val bag: List<BagLineItem>,
+        val orders: List<CustomerOrder>,
         val filter: FilterState,
         val checkout: CheckoutPrefs
     )
 
     val uiState: StateFlow<StorefrontUiState> = combine(
         coreStateFlow,
-        liveFirestoreProducts,
-        adminFlow
-    ) { core, remoteProducts, admin ->
-        val all = repository.allProducts
+        remoteFlow,
+        adminFlow,
+        repository.deletedSampleIds
+    ) { core, remote, admin, localDeletedSamples ->
+        val config = remote.storeConfig
+        val allHiddenSamples = localDeletedSamples + config.hiddenSampleIds
+        val activeSamples = repository.allProducts.filterNot { allHiddenSamples.contains(it.id) }
+
         val queryTrimmed = core.filter.query.trim().lowercase()
-        val filtered = all
+        val catFilterName = core.filter.categoryName.trim()
+        val isAllCategories = catFilterName.equals("All", ignoreCase = true)
+
+        val filteredSamples = activeSamples
             .filter { product ->
-                val matchesCat = core.filter.category == FashionCategory.ALL || product.category == core.filter.category
+                val matchesCat = isAllCategories || product.category.label.equals(catFilterName, ignoreCase = true)
                 val matchesQuery = queryTrimmed.isEmpty() ||
                     product.title.lowercase().contains(queryTrimmed) ||
                     product.subtitle.lowercase().contains(queryTrimmed) ||
@@ -176,25 +245,51 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 }
             }
 
+        val filteredRemote = remote.remoteProducts
+            .filter { item ->
+                val matchesCat = isAllCategories ||
+                    item.category.equals(catFilterName, ignoreCase = true) ||
+                    (item.category.equals("New Arrivals", ignoreCase = true) && isAllCategories)
+                val matchesQuery = queryTrimmed.isEmpty() ||
+                    item.name.lowercase().contains(queryTrimmed) ||
+                    item.category.lowercase().contains(queryTrimmed) ||
+                    item.description.lowercase().contains(queryTrimmed)
+                matchesCat && matchesQuery
+            }
+            .let { list ->
+                when (core.filter.sort) {
+                    SortOption.FEATURED -> list
+                    SortOption.PRICE_LOW_HIGH -> list.sortedBy { parsePriceInr(it.price) }
+                    SortOption.PRICE_HIGH_LOW -> list.sortedByDescending { parsePriceInr(it.price) }
+                }
+            }
+
+        val standardDeliveryCharge = if (config.deliveryIsFree) 0 else config.deliveryChargeInr.coerceAtLeast(0)
         val subtotal = core.bag.sumOf { it.lineTotalInr }
         val discount = if (core.checkout.promoApplied) (subtotal * 0.15).toInt() else 0
         val effectiveShipping = when {
             core.bag.isEmpty() -> 0
             core.checkout.deliveryTier == DeliveryTier.EXPRESS -> DeliveryTier.EXPRESS.feeInr
-            subtotal >= 15000 -> 0
-            else -> 499
+            else -> standardDeliveryCharge
         }
         val total = (subtotal - discount + effectiveShipping).coerceAtLeast(0)
 
+        val matchedEnumCat = FashionCategory.entries.find {
+            it.label.equals(catFilterName, ignoreCase = true)
+        } ?: FashionCategory.ALL
+
         StorefrontUiState(
-            products = all,
-            filteredProducts = filtered,
-            featuredProducts = all.filter { it.isFeatured },
-            firestoreProducts = remoteProducts,
+            storeConfig = config,
+            products = activeSamples,
+            filteredProducts = filteredSamples,
+            featuredProducts = activeSamples.filter { it.isFeatured },
+            firestoreProducts = remote.remoteProducts,
+            filteredFirestoreProducts = filteredRemote,
             lookbookStories = repository.lookbookStories,
             wishlistIds = core.wishlist,
-            savedProducts = all.filter { core.wishlist.contains(it.id) },
+            savedProducts = activeSamples.filter { core.wishlist.contains(it.id) },
             bagItems = core.bag,
+            orders = core.orders,
             bagItemCount = core.bag.sumOf { it.quantity },
             subtotalInr = subtotal,
             promoCodeInput = core.checkout.promoInput,
@@ -203,22 +298,27 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             deliveryTier = core.checkout.deliveryTier,
             paymentMethod = core.checkout.paymentMethod,
             shippingFeeInr = effectiveShipping,
+            standardShippingFeeInr = standardDeliveryCharge,
+            standardDeliveryEta = config.deliveryDaysText,
             totalInr = total,
-            selectedCategory = core.filter.category,
+            selectedCategory = matchedEnumCat,
+            selectedCategoryName = catFilterName.ifBlank { "All" },
             searchQuery = core.filter.query,
             sortOption = core.filter.sort,
             lastOrderConfirmation = core.checkout.lastOrder,
             isAdminLoggedIn = admin.loggedIn,
             showAdminPanel = admin.panelVisible,
-            isSubmittingAdminProduct = admin.submitting
+            isSubmittingAdminProduct = admin.submitting,
+            adminOrders = if (admin.loggedIn) remote.adminOrders else emptyList(),
+            unseenAdminOrdersCount = if (admin.loggedIn) remote.adminOrders.count { !it.seenByAdmin } else 0
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = StorefrontUiState(
-            products = repository.allProducts,
-            filteredProducts = repository.allProducts,
-            featuredProducts = repository.allProducts.filter { it.isFeatured },
+            products = repository.allProducts.filterNot { repository.deletedSampleIds.value.contains(it.id) },
+            filteredProducts = repository.allProducts.filterNot { repository.deletedSampleIds.value.contains(it.id) },
+            featuredProducts = repository.allProducts.filterNot { repository.deletedSampleIds.value.contains(it.id) }.filter { it.isFeatured },
             lookbookStories = repository.lookbookStories
         )
     )
@@ -232,12 +332,6 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         return valid
     }
 
-    fun openAdminPanel() {
-        if (isAdminLoggedIn.value) {
-            showAdminPanel.value = true
-        }
-    }
-
     fun closeAdminPanel() {
         showAdminPanel.value = false
     }
@@ -247,42 +341,89 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         showAdminPanel.value = false
     }
 
-    fun addFirestoreProduct(
+    fun saveProductFromAdmin(
+        editingFirestoreId: String?,
+        promotingSampleProduct: FashionProduct?,
+        existingImageBase64: String,
         photoUri: Uri?,
         name: String,
         price: String,
-        size: String,
-        onSuccess: () -> Unit,
+        oldPrice: String,
+        description: String,
+        category: String,
+        sizes: List<String>,
+        inStock: Boolean,
+        onSuccess: (String) -> Unit,
         onError: (String) -> Unit
     ) {
-        if (photoUri == null || name.isBlank() || price.isBlank()) {
-            onError("Please add photo, name and price")
+        if (name.isBlank() || price.isBlank()) {
+            onError("Please enter product name and price.")
             return
         }
         viewModelScope.launch {
             isSubmittingAdminProduct.value = true
-            val compressed = ImageCompressionUtil.compressUriToJpegDataUrl(
-                context = getApplication(),
-                uri = photoUri,
-                maxWidthPx = 800,
-                qualityPercent = 72
-            )
-            val dataUrl = compressed.getOrElse {
+            val resolvedImage = when {
+                photoUri != null -> ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri,
+                    maxWidthPx = 800,
+                    qualityPercent = 72
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process selected photo.")
+                    return@launch
+                }
+                existingImageBase64.isNotBlank() -> existingImageBase64
+                promotingSampleProduct != null -> ImageCompressionUtil.compressDrawableToJpegDataUrl(
+                    context = getApplication(),
+                    drawableResId = promotingSampleProduct.imageRes,
+                    maxWidthPx = 800,
+                    qualityPercent = 72
+                ).orEmpty()
+                else -> ""
+            }
+            if (resolvedImage.isBlank()) {
                 isSubmittingAdminProduct.value = false
-                onError("Unable to process selected photo.")
+                onError("Please choose a product image.")
                 return@launch
             }
-            val result = firebaseSource.addProduct(
-                name = name,
-                price = price,
-                size = size.ifBlank { "Free Size" },
-                imageDataUrl = dataUrl
-            )
+
+            val result = if (editingFirestoreId != null) {
+                firebaseSource.updateProduct(
+                    documentId = editingFirestoreId,
+                    name = name,
+                    price = price,
+                    oldPrice = oldPrice,
+                    description = description,
+                    category = category,
+                    sizes = sizes,
+                    inStock = inStock,
+                    imageDataUrl = resolvedImage
+                )
+            } else {
+                firebaseSource.addProduct(
+                    name = name,
+                    price = price,
+                    oldPrice = oldPrice,
+                    description = description,
+                    category = category,
+                    sizes = sizes,
+                    inStock = inStock,
+                    imageDataUrl = resolvedImage
+                )
+            }
+
+            if (result.isSuccess && promotingSampleProduct != null) {
+                val updatedHidden = (uiState.value.storeConfig.hiddenSampleIds + promotingSampleProduct.id).toList()
+                firebaseSource.saveStoreConfigFields(mapOf("hiddenSampleIds" to updatedHidden))
+                repository.deleteSampleProduct(promotingSampleProduct.id)
+            }
+
             isSubmittingAdminProduct.value = false
             result.onSuccess {
-                onSuccess()
+                onSuccess("Saved successfully")
             }.onFailure { err ->
-                onError(err.localizedMessage ?: "Failed to save product to Firebase.")
+                onError(err.localizedMessage ?: "Failed to save product.")
             }
         }
     }
@@ -298,8 +439,285 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun deleteSampleProduct(productId: String) {
+        repository.deleteSampleProduct(productId)
+        viewModelScope.launch {
+            val updatedHidden = (uiState.value.storeConfig.hiddenSampleIds + productId).toList()
+            firebaseSource.saveStoreConfigFields(mapOf("hiddenSampleIds" to updatedHidden))
+        }
+    }
+
+    fun saveBannerConfig(
+        photoUri: Uri?,
+        existingBannerBase64: String,
+        heading: String,
+        subtext: String,
+        buttonText: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (heading.isBlank() || buttonText.isBlank()) {
+            onError("Please enter banner heading and button text.")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val resolvedImage = if (photoUri != null) {
+                ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri,
+                    maxWidthPx = 900,
+                    qualityPercent = 76
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process selected banner photo.")
+                    return@launch
+                }
+            } else {
+                existingBannerBase64
+            }
+
+            val result = firebaseSource.saveStoreConfigFields(
+                mapOf(
+                    "bannerImageBase64" to resolvedImage,
+                    "bannerHeading" to heading.trim(),
+                    "bannerSubtext" to subtext.trim(),
+                    "bannerButtonText" to buttonText.trim()
+                )
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to save banner settings.") }
+        }
+    }
+
+    fun saveLogoAndNameConfig(
+        photoUri: Uri?,
+        existingLogoBase64: String,
+        appName: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (appName.isBlank()) {
+            onError("Please enter an app name.")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val resolvedLogo = if (photoUri != null) {
+                ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri,
+                    maxWidthPx = 512,
+                    qualityPercent = 80
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process selected logo image.")
+                    return@launch
+                }
+            } else {
+                existingLogoBase64
+            }
+
+            val result = firebaseSource.saveStoreConfigFields(
+                mapOf(
+                    "appName" to appName.trim(),
+                    "logoImageBase64" to resolvedLogo
+                )
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to save logo and app name.") }
+        }
+    }
+
+    fun saveWelcomePopupConfig(
+        photoUri: Uri?,
+        existingPandaBase64: String,
+        enabled: Boolean,
+        heading: String,
+        text: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (heading.isBlank() || text.isBlank()) {
+            onError("Please enter welcome popup heading and text.")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val resolvedPanda = if (photoUri != null) {
+                ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri,
+                    maxWidthPx = 512,
+                    qualityPercent = 80
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process selected panda image.")
+                    return@launch
+                }
+            } else {
+                existingPandaBase64
+            }
+
+            val result = firebaseSource.saveStoreConfigFields(
+                mapOf(
+                    "welcomeEnabled" to enabled,
+                    "welcomeHeading" to heading.trim(),
+                    "welcomeText" to text.trim(),
+                    "welcomePandaImageBase64" to resolvedPanda
+                )
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to save welcome popup settings.") }
+        }
+    }
+
+    fun saveCategoryFromAdmin(
+        editingCategoryId: String?,
+        name: String,
+        photoUri: Uri?,
+        existingImageBase64: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (name.isBlank()) {
+            onError("Please enter category name.")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val resolvedImage = if (photoUri != null) {
+                ImageCompressionUtil.compressUriToJpegDataUrl(
+                    context = getApplication(),
+                    uri = photoUri,
+                    maxWidthPx = 400,
+                    qualityPercent = 76
+                ).getOrElse {
+                    isSubmittingAdminProduct.value = false
+                    onError("Unable to process category image.")
+                    return@launch
+                }
+            } else {
+                existingImageBase64
+            }
+
+            val currentList = uiState.value.storeConfig.categories.toMutableList()
+            if (editingCategoryId != null) {
+                val idx = currentList.indexOfFirst { it.id == editingCategoryId }
+                val updatedItem = StoreCategoryConfig(
+                    id = editingCategoryId,
+                    name = name.trim(),
+                    imageBase64 = resolvedImage
+                )
+                if (idx >= 0) currentList[idx] = updatedItem else currentList.add(updatedItem)
+            } else {
+                val newId = "cat_${UUID.randomUUID().toString().take(8)}"
+                currentList.add(
+                    StoreCategoryConfig(
+                        id = newId,
+                        name = name.trim(),
+                        imageBase64 = resolvedImage
+                    )
+                )
+            }
+
+            val serialized = currentList.map { cat ->
+                hashMapOf<String, Any>(
+                    "id" to cat.id,
+                    "name" to cat.name,
+                    "imageBase64" to cat.imageBase64
+                )
+            }
+            val result = firebaseSource.saveStoreConfigFields(mapOf("categories" to serialized))
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to save category.") }
+        }
+    }
+
+    fun deleteCategoryFromAdmin(
+        categoryId: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val updatedList = uiState.value.storeConfig.categories
+                .filterNot { it.id == categoryId }
+                .map { cat ->
+                    hashMapOf<String, Any>(
+                        "id" to cat.id,
+                        "name" to cat.name,
+                        "imageBase64" to cat.imageBase64
+                    )
+                }
+            val result = firebaseSource.saveStoreConfigFields(mapOf("categories" to updatedList))
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to delete category.") }
+        }
+    }
+
+    fun saveDeliveryConfig(
+        isFree: Boolean,
+        chargeText: String,
+        daysText: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (daysText.isBlank()) {
+            onError("Please enter delivery days text.")
+            return
+        }
+        val parsedCharge = if (isFree) 0 else (chargeText.trim().toIntOrNull() ?: 0).coerceAtLeast(0)
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val result = firebaseSource.saveStoreConfigFields(
+                mapOf(
+                    "deliveryIsFree" to isFree,
+                    "deliveryChargeInr" to parsedCharge,
+                    "deliveryDaysText" to daysText.trim()
+                )
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to save delivery settings.") }
+        }
+    }
+
+    fun saveAnnouncementConfig(
+        enabled: Boolean,
+        text: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (enabled && text.isBlank()) {
+            onError("Please enter announcement text.")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val result = firebaseSource.saveStoreConfigFields(
+                mapOf(
+                    "announcementEnabled" to enabled,
+                    "announcementText" to text.trim()
+                )
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess { onSuccess("Saved successfully") }
+                .onFailure { onError(it.localizedMessage ?: "Failed to save announcement bar.") }
+        }
+    }
+
     fun selectCategory(category: FashionCategory) {
-        selectedCategory.value = category
+        selectedCategoryName.value = category.label
+    }
+
+    fun selectCategoryName(categoryName: String) {
+        selectedCategoryName.value = categoryName.ifBlank { "All" }
     }
 
     fun updateSearchQuery(query: String) {
@@ -317,9 +735,37 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
-    fun addToBag(productId: String, size: String, colorName: String) {
+    fun addToBag(productId: String, size: String, colorName: String, quantity: Int = 1) {
         viewModelScope.launch {
-            repository.addToBag(productId, size, colorName)
+            repository.addToBag(productId, size, colorName, quantity)
+        }
+    }
+
+    fun addFirestoreProductToBag(
+        product: FirestoreProduct,
+        size: String = product.sizes.firstOrNull() ?: "M",
+        colorName: String = "Boutique Edition",
+        quantity: Int = 1
+    ) {
+        if (!product.inStock) return
+        viewModelScope.launch {
+            repository.addFirestoreProductToBag(product, size, colorName, quantity)
+        }
+    }
+
+    fun addDetailToBag(
+        detail: com.example.data.model.ProductDetailModel,
+        size: String,
+        colorName: String,
+        quantity: Int
+    ) {
+        if (!detail.inStock) return
+        val sample = detail.sampleProduct
+        val remote = detail.firestoreProduct
+        if (sample != null) {
+            addToBag(sample.id, size, colorName, quantity)
+        } else if (remote != null) {
+            addFirestoreProductToBag(remote, size, colorName, quantity)
         }
     }
 
@@ -368,23 +814,95 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         paymentMethod.value = method
     }
 
-    fun placeOrder(customerName: String) {
+    fun markAdminOrderSeen(orderId: String) {
+        repository.markOrderSeenLocally(orderId)
+        viewModelScope.launch {
+            firebaseSource.markOrderSeen(orderId)
+        }
+    }
+
+    fun markAllAdminOrdersSeen() {
+        val unseenIds = uiState.value.adminOrders
+            .filter { !it.seenByAdmin }
+            .map { it.id }
+        if (unseenIds.isEmpty()) return
+        repository.markAllOrdersSeenLocally(unseenIds)
+        viewModelScope.launch {
+            firebaseSource.markAllOrdersSeen(unseenIds)
+        }
+    }
+
+    fun placeOrder(customerName: String, phone: String, address: String) {
         val current = uiState.value
         if (current.bagItems.isEmpty()) return
         val orderNum = "ZV-${(10420..98999).random()}"
+        val resolvedName = customerName.trim().ifBlank { "Valued Guest" }
+        val resolvedPhone = phone.trim()
+        val resolvedAddress = address.trim()
+        val deliveryLabel = if (current.deliveryTier == DeliveryTier.COMPLIMENTARY) {
+            "${current.deliveryTier.title} (${current.standardDeliveryEta})"
+        } else {
+            "${current.deliveryTier.title} (${current.deliveryTier.eta})"
+        }
+        val nowMillis = System.currentTimeMillis()
+        val dateLabel = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH).format(Date(nowMillis))
         val confirmation = OrderConfirmation(
             orderNumber = orderNum,
-            customerName = customerName.ifBlank { "Valued Guest" },
+            customerName = resolvedName,
             itemCount = current.bagItemCount,
             totalPayableInr = current.totalInr,
-            deliveryLabel = "${current.deliveryTier.title} (${current.deliveryTier.eta})",
+            deliveryLabel = deliveryLabel,
             paymentMethod = current.paymentMethod
         )
+        val snapshotItems = current.bagItems.toList()
         viewModelScope.launch {
+            repository.saveOrder(
+                orderNumber = orderNum,
+                customerName = resolvedName,
+                itemCount = current.bagItemCount,
+                totalPayableInr = current.totalInr,
+                deliveryLabel = deliveryLabel,
+                paymentMethodTitle = current.paymentMethod.title,
+                status = "Order Placed",
+                orderedAtMillis = nowMillis,
+                bagItems = snapshotItems
+            )
             repository.clearBag()
             promoApplied.value = false
             promoCodeInput.value = ""
             lastOrder.value = confirmation
+
+            val firebaseItems = snapshotItems.map { item ->
+                val resolvedImage = when {
+                    !item.imageBase64.isNullOrBlank() -> item.imageBase64
+                    item.imageRes != null -> ImageCompressionUtil.compressDrawableToJpegDataUrl(
+                        context = getApplication(),
+                        drawableResId = item.imageRes,
+                        maxWidthPx = 360,
+                        qualityPercent = 68
+                    ).orEmpty()
+                    else -> ""
+                }
+                FirestoreOrderItem(
+                    productId = item.productId,
+                    productName = item.title,
+                    image = resolvedImage,
+                    size = item.size,
+                    colorName = item.colorName,
+                    quantity = item.quantity,
+                    price = item.priceInr
+                )
+            }
+            firebaseSource.placeOrder(
+                orderNumber = orderNum,
+                customerName = resolvedName,
+                phone = resolvedPhone,
+                address = resolvedAddress,
+                dateLabel = dateLabel,
+                orderedAtMillis = nowMillis,
+                totalPayableInr = current.totalInr,
+                items = firebaseItems
+            )
         }
     }
 

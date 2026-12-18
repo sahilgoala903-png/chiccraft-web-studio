@@ -31,7 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material.icons.outlined.Straighten
 import androidx.compose.material3.AlertDialog
@@ -41,6 +44,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -52,6 +56,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -59,34 +64,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.model.FashionProduct
+import com.example.data.model.ProductDetailModel
 import com.example.data.model.formatInr
+import com.example.util.ImageCompressionUtil
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProductDetailScreen(
-    product: FashionProduct,
+    product: ProductDetailModel,
     isWishlisted: Boolean,
+    standardShippingFeeInr: Int = 0,
+    standardDeliveryEta: String = "3–5 business days",
     onBackClick: () -> Unit,
     onToggleWishlist: () -> Unit,
-    onAddToBag: (size: String, colorName: String) -> Unit,
+    onAddToCart: (size: String, colorName: String, quantity: Int) -> Unit,
+    onBuyNow: (size: String, colorName: String, quantity: Int) -> Unit,
     onOpenBagClick: () -> Unit
 ) {
-    var selectedSize by remember(product.id) { mutableStateOf(product.sizes.first()) }
-    var selectedSwatch by remember(product.id) { mutableStateOf(product.swatches.first()) }
+    var selectedSize by remember(product.wishlistId) { mutableStateOf(product.defaultSize) }
+    var selectedSwatch by remember(product.wishlistId) { mutableStateOf(product.swatches.first()) }
+    var quantity by remember(product.wishlistId) { mutableIntStateOf(1) }
     var showSizeGuide by remember { mutableStateOf(false) }
     var justAdded by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
+
+    val decodedBitmap = remember(product.imageBase64) {
+        product.imageBase64?.let { ImageCompressionUtil.decodeBase64DataUrl(it)?.asImageBitmap() }
+    }
 
     LaunchedEffect(justAdded) {
         if (justAdded) {
@@ -104,70 +120,110 @@ fun ProductDetailScreen(
                 shadowElevation = 8.dp,
                 border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Text(
-                            text = selectedSwatch.name,
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "Size $selectedSize · Qty $quantity",
+                            style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            text = "Size $selectedSize · ${formatInr(product.priceInr)}",
+                            text = formatInr(product.priceInr * quantity),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
 
-                    Button(
-                        onClick = {
-                            onAddToBag(selectedSize, selectedSwatch.name)
-                            justAdded = true
-                            coroutineScope.launch {
-                                val res = snackbarHostState.showSnackbar(
-                                    message = "${product.title} ($selectedSize) added to bag",
-                                    actionLabel = "View Bag"
-                                )
-                                if (res == SnackbarResult.ActionPerformed) {
-                                    onOpenBagClick()
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onAddToCart(selectedSize, selectedSwatch.name, quantity)
+                                justAdded = true
+                                coroutineScope.launch {
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    val res = snackbarHostState.showSnackbar(
+                                        message = "${product.title} ($selectedSize x$quantity) added to cart",
+                                        actionLabel = "View Bag"
+                                    )
+                                    if (res == SnackbarResult.ActionPerformed) {
+                                        onOpenBagClick()
+                                    }
+                                }
+                            },
+                            enabled = product.inStock,
+                            shape = RoundedCornerShape(50),
+                            border = BorderStroke(
+                                width = 1.5.dp,
+                                color = when {
+                                    !product.inStock -> MaterialTheme.colorScheme.outline
+                                    justAdded -> MaterialTheme.colorScheme.secondary
+                                    else -> MaterialTheme.colorScheme.primary
+                                }
+                            ),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = if (justAdded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            ),
+                            contentPadding = PaddingValues(vertical = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_add_to_bag_button")
+                        ) {
+                            AnimatedContent(targetState = justAdded, label = "add_cart_anim") { added ->
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (added) Icons.Filled.Check else Icons.Outlined.ShoppingBag,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = when {
+                                            !product.inStock -> "Out of Stock"
+                                            added -> stringResource(R.string.action_added_to_bag)
+                                            else -> stringResource(R.string.action_add_to_bag)
+                                        },
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
                                 }
                             }
-                        },
-                        shape = RoundedCornerShape(50),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (justAdded) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                        ),
-                        contentPadding = PaddingValues(vertical = 14.dp),
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("detail_add_to_bag_button")
-                    ) {
-                        AnimatedContent(targetState = justAdded, label = "add_bag_anim") { added ->
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (added) Icons.Filled.Check else Icons.Outlined.ShoppingBag,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(8.dp))
-                                Text(
-                                    text = if (added) {
-                                        stringResource(R.string.action_added_to_bag)
-                                    } else {
-                                        stringResource(R.string.action_add_to_bag)
-                                    },
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                            }
+                        }
+
+                        Button(
+                            onClick = {
+                                onBuyNow(selectedSize, selectedSwatch.name, quantity)
+                            },
+                            enabled = product.inStock,
+                            shape = RoundedCornerShape(50),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            contentPadding = PaddingValues(vertical = 14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("detail_buy_now_button")
+                        ) {
+                            Text(
+                                text = if (product.inStock) "Buy Now" else "Unavailable",
+                                style = MaterialTheme.typography.labelLarge
+                            )
                         }
                     }
                 }
@@ -180,21 +236,46 @@ fun ProductDetailScreen(
                 .padding(bottom = innerPadding.calculateBottomPadding())
                 .verticalScroll(rememberScrollState())
         ) {
+            // Big Product Image
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(3f / 4f)
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = product.imageRes),
-                    contentDescription = product.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
+                when {
+                    product.imageRes != null -> {
+                        Image(
+                            painter = painterResource(id = product.imageRes),
+                            contentDescription = product.title,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    decodedBitmap != null -> {
+                        Image(
+                            bitmap = decodedBitmap,
+                            contentDescription = product.title,
+                            contentScale = ContentScale.Crop,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = product.title,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(64.dp)
+                        )
+                    }
+                }
 
                 Row(
                     modifier = Modifier
+                        .align(Alignment.TopCenter)
                         .fillMaxWidth()
                         .statusBarsPadding()
                         .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -208,7 +289,8 @@ fun ProductDetailScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -229,7 +311,8 @@ fun ProductDetailScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                             modifier = Modifier.size(40.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
@@ -254,30 +337,32 @@ fun ProductDetailScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = product.category.label.uppercase(),
+                        text = product.categoryLabel.uppercase(),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.secondary
                     )
-                    if (product.badge != null) {
+                    if (product.badge != null || !product.inStock) {
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primaryContainer
+                            color = if (!product.inStock) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Text(
-                                text = product.badge,
+                                text = if (!product.inStock) "Out of Stock" else product.badge.orEmpty(),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (!product.inStock) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
                 }
 
+                // Name & Price
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
                         text = product.title,
                         style = MaterialTheme.typography.displayMedium,
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("detail_product_title")
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -287,48 +372,66 @@ fun ProductDetailScreen(
                         Text(
                             text = product.subtitle,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f)
                         )
-                        Text(
-                            text = formatInr(product.priceInr),
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-
-                // Colorway Selector
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "COLORWAY · ${selectedSwatch.name.uppercase()}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        product.swatches.forEach { swatch ->
-                            val selected = swatch == selectedSwatch
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = if (selected) 2.dp else 1.dp,
-                                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                                        shape = CircleShape
-                                    )
-                                    .padding(5.dp)
-                                    .clip(CircleShape)
-                                    .background(swatch.color)
-                                    .clickable { selectedSwatch = swatch }
-                                    .testTag("swatch_${swatch.name.lowercase().replace(" ", "_")}")
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (product.oldPriceInr != null && product.oldPriceInr > product.priceInr) {
+                                Text(
+                                    text = formatInr(product.oldPriceInr),
+                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                        textDecoration = TextDecoration.LineThrough
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(
+                                text = formatInr(product.priceInr),
+                                style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.testTag("detail_product_price")
                             )
                         }
                     }
                 }
 
-                // Size Selector
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                // Colorway Selector (when multiple swatches exist)
+                if (product.swatches.size > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "COLORWAY · ${selectedSwatch.name.uppercase()}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            product.swatches.forEach { swatch ->
+                                val selected = swatch == selectedSwatch
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .border(
+                                            width = if (selected) 2.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        )
+                                        .padding(5.dp)
+                                        .clip(CircleShape)
+                                        .background(swatch.color)
+                                        .clickable { selectedSwatch = swatch }
+                                        .testTag("swatch_${swatch.name.lowercase().replace(" ", "_")}")
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Size Selector (M, L, XL, etc.)
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -343,6 +446,7 @@ fun ProductDetailScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable { showSizeGuide = true }
                                 .padding(horizontal = 6.dp, vertical = 4.dp)
@@ -397,14 +501,84 @@ fun ProductDetailScreen(
                     }
                 }
 
+                // Quantity + / - Stepper
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "QUANTITY",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Subtotal: ${formatInr(product.priceInr * quantity)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { if (quantity > 1) quantity-- },
+                                enabled = quantity > 1,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("detail_qty_minus")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Remove,
+                                    contentDescription = "Decrease quantity",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = quantity.toString(),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(horizontal = 12.dp)
+                                    .testTag("detail_qty_value")
+                            )
+                            IconButton(
+                                onClick = { if (quantity < 10) quantity++ },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("detail_qty_plus")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = "Increase quantity",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 
-                // Editorial Description & Atelier Notes
-                Text(
-                    text = product.description,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
+                // Description & Boutique Notes
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "DESCRIPTION",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = product.description,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = MaterialTheme.colorScheme.onBackground,
+                        modifier = Modifier.testTag("detail_product_description")
+                    )
+                }
 
                 Surface(
                     shape = MaterialTheme.shapes.medium,
@@ -419,7 +593,12 @@ fun ProductDetailScreen(
                         AtelierDetailNote("Composition", product.fabricComposition)
                         AtelierDetailNote("Fit & Cut", product.fitNote)
                         AtelierDetailNote("Garment Care", product.careNote)
-                        AtelierDetailNote("Delivery & Payment", "Complimentary shipping over ₹15,000 · Cash on Delivery available across India.")
+                        val shippingLine = if (standardShippingFeeInr == 0) {
+                            "Free standard delivery ($standardDeliveryEta)"
+                        } else {
+                            "Standard delivery ${formatInr(standardShippingFeeInr)} ($standardDeliveryEta)"
+                        }
+                        AtelierDetailNote("Delivery & Payment", "$shippingLine · Cash on Delivery available across India.")
                     }
                 }
             }
@@ -432,11 +611,11 @@ fun ProductDetailScreen(
             title = { Text("Zenvy Size Guide") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("XS (FR 34) · Bust 82cm · Waist 64cm", style = MaterialTheme.typography.bodyMedium)
-                    Text("S (FR 36) · Bust 86cm · Waist 68cm", style = MaterialTheme.typography.bodyMedium)
-                    Text("M (FR 38) · Bust 90cm · Waist 72cm", style = MaterialTheme.typography.bodyMedium)
-                    Text("L (FR 40) · Bust 96cm · Waist 78cm", style = MaterialTheme.typography.bodyMedium)
-                    Text("XL (FR 42) · Bust 102cm · Waist 84cm", style = MaterialTheme.typography.bodyMedium)
+                    Text("XS · Bust 82cm · Waist 64cm", style = MaterialTheme.typography.bodyMedium)
+                    Text("S · Bust 86cm · Waist 68cm", style = MaterialTheme.typography.bodyMedium)
+                    Text("M · Bust 90cm · Waist 72cm", style = MaterialTheme.typography.bodyMedium)
+                    Text("L · Bust 96cm · Waist 78cm", style = MaterialTheme.typography.bodyMedium)
+                    Text("XL · Bust 102cm · Waist 84cm", style = MaterialTheme.typography.bodyMedium)
                 }
             },
             confirmButton = {

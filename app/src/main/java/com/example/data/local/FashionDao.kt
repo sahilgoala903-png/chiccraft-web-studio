@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -35,4 +36,20 @@ interface FashionDao {
 
     @Query("DELETE FROM bag_items")
     suspend fun clearBag()
+
+    @Transaction
+    @Query("SELECT * FROM orders ORDER BY orderedAtMillis DESC")
+    fun observeOrders(): Flow<List<OrderWithItems>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrder(order: OrderEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertOrderItems(items: List<OrderItemEntity>)
+
+    @Transaction
+    suspend fun insertOrderWithItems(order: OrderEntity, items: List<OrderItemEntity>) {
+        insertOrder(order)
+        insertOrderItems(items)
+    }
 }

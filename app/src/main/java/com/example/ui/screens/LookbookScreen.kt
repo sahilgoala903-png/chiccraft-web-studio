@@ -41,7 +41,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.catalog.FashionCatalog
 import com.example.data.model.FashionProduct
 import com.example.data.model.LookbookStory
 import com.example.data.model.formatInr
@@ -53,7 +52,7 @@ fun LookbookScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
-    onAdminClick: () -> Unit,
+    onSecretAdminTrigger: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -62,8 +61,10 @@ fun LookbookScreen(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
             onBagClick = onBagClick,
-            isAdminLoggedIn = uiState.isAdminLoggedIn,
-            onAdminClick = onAdminClick
+            onLogoSecretAdminTrigger = onSecretAdminTrigger,
+            appName = uiState.storeConfig.appName,
+            brandSubtitle = uiState.storeConfig.brandSubtitle,
+            logoImageBase64 = uiState.storeConfig.logoImageBase64
         )
 
         LazyColumn(
@@ -79,13 +80,13 @@ fun LookbookScreen(
                         color = MaterialTheme.colorScheme.secondary
                     )
                     Text(
-                        text = "The Autumn / Winter Lookbook",
+                        text = "The Zenvy Lookbook",
                         style = MaterialTheme.typography.displayMedium,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "Photographed in Paris. Tap any featured piece beneath a look to explore fabric, sizing, and availability.",
+                        text = "Curated seasonal edits. Tap any featured piece beneath a look to explore fabric, sizing, and details.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -95,6 +96,7 @@ fun LookbookScreen(
             items(uiState.lookbookStories, key = { it.id }) { story ->
                 LookbookStoryCard(
                     story = story,
+                    activeProducts = uiState.products,
                     onProductClick = onProductClick
                 )
             }
@@ -105,6 +107,7 @@ fun LookbookScreen(
 @Composable
 private fun LookbookStoryCard(
     story: LookbookStory,
+    activeProducts: List<FashionProduct>,
     onProductClick: (FashionProduct) -> Unit
 ) {
     Surface(
@@ -199,7 +202,9 @@ private fun LookbookStoryCard(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                val linkedProducts = story.featuredProductIds.mapNotNull { FashionCatalog.findProduct(it) }
+                val linkedProducts = story.featuredProductIds.mapNotNull { id ->
+                    activeProducts.find { it.id == id }
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()

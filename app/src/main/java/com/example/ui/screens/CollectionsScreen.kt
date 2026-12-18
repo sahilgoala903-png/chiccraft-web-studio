@@ -42,35 +42,45 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.model.FashionCategory
 import com.example.data.model.FashionProduct
+import com.example.data.model.FirestoreProduct
 import com.example.data.model.SortOption
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.EditorialProductCard
+import com.example.ui.components.LiveFirestoreProductCard
 import com.example.ui.viewmodel.StorefrontUiState
 
 @Composable
 fun CollectionsScreen(
     uiState: StorefrontUiState,
     onBagClick: () -> Unit,
-    onAdminClick: () -> Unit,
+    onSecretAdminTrigger: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
-    onCategorySelected: (FashionCategory) -> Unit,
+    onCategorySelected: (String) -> Unit,
     onSortOptionSelected: (SortOption) -> Unit,
     onProductClick: (FashionProduct) -> Unit,
+    onFirestoreProductClick: (FirestoreProduct) -> Unit,
     onToggleWishlist: (String) -> Unit,
+    onAddFirestoreToCart: (FirestoreProduct) -> Unit,
+    onAddSampleToCart: (FashionProduct) -> Unit,
+    onRequestDeleteFirestoreProduct: (FirestoreProduct) -> Unit,
+    onRequestDeleteSampleProduct: (FashionProduct) -> Unit,
     modifier: Modifier = Modifier
 ) {
     var sortMenuExpanded by remember { mutableStateOf(false) }
+    val config = uiState.storeConfig
+    val totalPieces = uiState.filteredFirestoreProducts.size + uiState.filteredProducts.size
 
     Column(modifier = modifier.fillMaxSize()) {
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = {},
             onBagClick = onBagClick,
-            isAdminLoggedIn = uiState.isAdminLoggedIn,
-            onAdminClick = onAdminClick
+            onLogoSecretAdminTrigger = onSecretAdminTrigger,
+            appName = config.appName,
+            brandSubtitle = config.brandSubtitle,
+            logoImageBase64 = config.logoImageBase64
         )
 
         LazyColumn(
@@ -136,8 +146,9 @@ fun CollectionsScreen(
 
             item {
                 CategoryFilterRow(
-                    selectedCategory = uiState.selectedCategory,
-                    onCategorySelected = onCategorySelected
+                    categories = config.categories,
+                    selectedCategoryName = uiState.selectedCategoryName,
+                    onCategoryNameSelected = onCategorySelected
                 )
             }
 
@@ -150,7 +161,7 @@ fun CollectionsScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${uiState.filteredProducts.size} pieces",
+                        text = "$totalPieces pieces",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -202,7 +213,7 @@ fun CollectionsScreen(
                 }
             }
 
-            if (uiState.filteredProducts.isEmpty()) {
+            if (totalPieces == 0) {
                 item {
                     Column(
                         modifier = Modifier
@@ -218,7 +229,7 @@ fun CollectionsScreen(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "No matching silhouettes found",
+                            text = "No matching pieces found",
                             style = MaterialTheme.typography.titleLarge,
                             color = MaterialTheme.colorScheme.onBackground
                         )
@@ -232,7 +243,7 @@ fun CollectionsScreen(
                         Button(
                             onClick = {
                                 onSearchQueryChange("")
-                                onCategorySelected(FashionCategory.ALL)
+                                onCategorySelected("All")
                             },
                             shape = RoundedCornerShape(50),
                             modifier = Modifier.testTag("reset_filters_button")
@@ -242,31 +253,71 @@ fun CollectionsScreen(
                     }
                 }
             } else {
-                item {
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                    ) {
-                        val columns = if (maxWidth >= 600.dp) 3 else 2
-                        val rows = uiState.filteredProducts.chunked(columns)
-                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            rows.forEach { rowItems ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    rowItems.forEach { product ->
-                                        EditorialProductCard(
-                                            product = product,
-                                            isWishlisted = uiState.wishlistIds.contains(product.id),
-                                            onProductClick = { onProductClick(product) },
-                                            onWishlistToggle = { onToggleWishlist(product.id) },
-                                            modifier = Modifier.weight(1f)
-                                        )
+                if (uiState.filteredFirestoreProducts.isNotEmpty()) {
+                    item {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
+                        ) {
+                            val columns = if (maxWidth >= 600.dp) 3 else 2
+                            val rows = uiState.filteredFirestoreProducts.chunked(columns)
+                            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                                rows.forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        rowItems.forEach { remote ->
+                                            LiveFirestoreProductCard(
+                                                product = remote,
+                                                isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                                onProductClick = { onFirestoreProductClick(remote) },
+                                                onAddToCartClick = { onAddFirestoreToCart(remote) },
+                                                onDeleteClick = { onRequestDeleteFirestoreProduct(remote) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(columns - rowItems.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
-                                    repeat(columns - rowItems.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (uiState.filteredProducts.isNotEmpty()) {
+                    item {
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            val columns = if (maxWidth >= 600.dp) 3 else 2
+                            val rows = uiState.filteredProducts.chunked(columns)
+                            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                                rows.forEach { rowItems ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        rowItems.forEach { product ->
+                                            EditorialProductCard(
+                                                product = product,
+                                                isWishlisted = uiState.wishlistIds.contains(product.id),
+                                                onProductClick = { onProductClick(product) },
+                                                onWishlistToggle = { onToggleWishlist(product.id) },
+                                                onAddToCartClick = { onAddSampleToCart(product) },
+                                                isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                                onDeleteClick = { onRequestDeleteSampleProduct(product) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        repeat(columns - rowItems.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
                                 }
                             }

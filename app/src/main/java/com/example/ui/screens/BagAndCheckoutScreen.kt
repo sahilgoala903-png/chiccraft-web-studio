@@ -20,12 +20,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.CreditCard
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.LocalShipping
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Remove
@@ -47,6 +50,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,27 +63,35 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.graphics.asImageBitmap
 import com.example.R
 import com.example.data.model.BagLineItem
 import com.example.data.model.FashionProduct
 import com.example.data.model.formatInr
+import com.example.ui.components.CutePandaAnimation
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.viewmodel.DeliveryTier
 import com.example.ui.viewmodel.OrderConfirmation
 import com.example.ui.viewmodel.PaymentMethod
 import com.example.ui.viewmodel.StorefrontUiState
+import com.example.util.ImageCompressionUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BagAndCheckoutScreen(
     uiState: StorefrontUiState,
+    autoOpenCheckout: Boolean = false,
+    onAutoOpenCheckoutConsumed: () -> Unit = {},
     onSearchClick: () -> Unit,
-    onAdminClick: () -> Unit,
+    onSecretAdminTrigger: () -> Unit,
     onBrowseCollectionsClick: () -> Unit,
+    onViewOrdersClick: () -> Unit = {},
     onProductClick: (FashionProduct) -> Unit,
+    onFirestoreProductClick: (String) -> Unit = {},
     onIncrementItem: (BagLineItem) -> Unit,
     onDecrementItem: (BagLineItem) -> Unit,
     onRemoveItem: (Long) -> Unit,
@@ -88,26 +100,40 @@ fun BagAndCheckoutScreen(
     onClearPromo: () -> Unit,
     onSelectDeliveryTier: (DeliveryTier) -> Unit,
     onSelectPaymentMethod: (PaymentMethod) -> Unit,
-    onPlaceOrder: (String) -> Unit,
+    onPlaceOrder: (customerName: String, phone: String, address: String) -> Unit,
     onDismissConfirmation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var showCheckoutSheet by remember { mutableStateOf(false) }
     var promoFeedback by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(autoOpenCheckout, uiState.bagItems.isNotEmpty()) {
+        if (autoOpenCheckout && uiState.bagItems.isNotEmpty()) {
+            showCheckoutSheet = true
+            onAutoOpenCheckoutConsumed()
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
             onBagClick = {},
-            isAdminLoggedIn = uiState.isAdminLoggedIn,
-            onAdminClick = onAdminClick
+            onLogoSecretAdminTrigger = onSecretAdminTrigger,
+            appName = uiState.storeConfig.appName,
+            brandSubtitle = uiState.storeConfig.brandSubtitle,
+            logoImageBase64 = uiState.storeConfig.logoImageBase64
         )
 
         val confirmation = uiState.lastOrderConfirmation
         if (confirmation != null) {
             OrderConfirmationView(
+                appName = uiState.storeConfig.appName,
                 confirmation = confirmation,
+                onViewOrders = {
+                    onDismissConfirmation()
+                    onViewOrdersClick()
+                },
                 onContinueShopping = {
                     onDismissConfirmation()
                     onBrowseCollectionsClick()
@@ -121,21 +147,13 @@ fun BagAndCheckoutScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Surface(
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.size(72.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.ShoppingBag,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    }
-                    Spacer(modifier = Modifier.height(18.dp))
+                    CutePandaAnimation(
+                        isRunning = false,
+                        modifier = Modifier
+                            .size(104.dp)
+                            .testTag("empty_bag_panda")
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = stringResource(R.string.empty_bag_title),
                         style = MaterialTheme.typography.headlineMedium,
@@ -168,15 +186,25 @@ fun BagAndCheckoutScreen(
             ) {
                 item {
                     FreeShippingMeter(
-                        subtotalInr = uiState.subtotalInr,
-                        thresholdInr = uiState.freeShippingThresholdInr
+                        isFree = uiState.standardShippingFeeInr == 0,
+                        standardFeeInr = uiState.standardShippingFeeInr,
+                        deliveryDaysText = uiState.standardDeliveryEta
                     )
                 }
 
                 items(uiState.bagItems, key = { it.entityId }) { item ->
+                    val sample = item.sampleProduct
+                    val canOpenRemote = sample == null && item.productId.startsWith("firestore_")
                     BagItemCard(
                         item = item,
-                        onProductClick = { onProductClick(item.product) },
+                        canOpenDetail = sample != null || canOpenRemote,
+                        onProductClick = {
+                            if (sample != null) {
+                                onProductClick(sample)
+                            } else if (canOpenRemote) {
+                                onFirestoreProductClick(item.productId.removePrefix("firestore_"))
+                            }
+                        },
                         onIncrement = { onIncrementItem(item) },
                         onDecrement = { onDecrementItem(item) },
                         onRemove = { onRemoveItem(item.entityId) }
@@ -280,7 +308,7 @@ fun BagAndCheckoutScreen(
                             }
                             SummaryRow(
                                 label = "Shipping (${uiState.deliveryTier.title})",
-                                value = if (uiState.shippingFeeInr == 0) "Complimentary" else formatInr(uiState.shippingFeeInr)
+                                value = if (uiState.shippingFeeInr == 0) "Free" else formatInr(uiState.shippingFeeInr)
                             )
                             SummaryRow(
                                 label = "Payment Option",
@@ -346,7 +374,7 @@ fun BagAndCheckoutScreen(
     if (showCheckoutSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         var fullName by remember { mutableStateOf("") }
-        var phoneOrEmail by remember { mutableStateOf("") }
+        var phone by remember { mutableStateOf("") }
         var street by remember { mutableStateOf("") }
         var cityAndPin by remember { mutableStateOf("") }
         var formError by remember { mutableStateOf<String?>(null) }
@@ -384,13 +412,14 @@ fun BagAndCheckoutScreen(
                         .testTag("checkout_name_input")
                 )
                 OutlinedTextField(
-                    value = phoneOrEmail,
-                    onValueChange = { phoneOrEmail = it; formError = null },
-                    label = { Text("Mobile Number or Email") },
+                    value = phone,
+                    onValueChange = { phone = it; formError = null },
+                    label = { Text("Phone Number") },
                     singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("checkout_email_input")
+                        .testTag("checkout_phone_input")
                 )
                 OutlinedTextField(
                     value = street,
@@ -419,6 +448,16 @@ fun BagAndCheckoutScreen(
 
                 DeliveryTier.entries.forEach { tier ->
                     val selected = tier == uiState.deliveryTier
+                    val resolvedEta = if (tier == DeliveryTier.COMPLIMENTARY) {
+                        uiState.standardDeliveryEta
+                    } else {
+                        tier.eta
+                    }
+                    val resolvedFeeText = if (tier == DeliveryTier.COMPLIMENTARY) {
+                        if (uiState.standardShippingFeeInr == 0) "Free" else formatInr(uiState.standardShippingFeeInr)
+                    } else {
+                        formatInr(tier.feeInr)
+                    }
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -446,19 +485,13 @@ fun BagAndCheckoutScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = tier.eta,
+                                    text = resolvedEta,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
                             Text(
-                                text = if (tier == DeliveryTier.COMPLIMENTARY && uiState.subtotalInr >= uiState.freeShippingThresholdInr) {
-                                    "Free"
-                                } else if (tier == DeliveryTier.COMPLIMENTARY) {
-                                    formatInr(uiState.standardShippingFeeInr)
-                                } else {
-                                    formatInr(tier.feeInr)
-                                },
+                                text = resolvedFeeText,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -547,11 +580,12 @@ fun BagAndCheckoutScreen(
 
                 Button(
                     onClick = {
-                        if (fullName.isBlank() || street.isBlank() || cityAndPin.isBlank()) {
-                            formError = "Please enter your name, street address, and PIN code to confirm."
+                        if (fullName.isBlank() || phone.isBlank() || street.isBlank() || cityAndPin.isBlank()) {
+                            formError = "Please enter your name, phone number, street address, and PIN code to confirm."
                         } else {
                             showCheckoutSheet = false
-                            onPlaceOrder(fullName.trim())
+                            val fullAddress = "${street.trim()}, ${cityAndPin.trim()}"
+                            onPlaceOrder(fullName.trim(), phone.trim(), fullAddress)
                         }
                     },
                     shape = RoundedCornerShape(50),
@@ -583,12 +617,10 @@ fun BagAndCheckoutScreen(
 
 @Composable
 private fun FreeShippingMeter(
-    subtotalInr: Int,
-    thresholdInr: Int
+    isFree: Boolean,
+    standardFeeInr: Int,
+    deliveryDaysText: String
 ) {
-    val remaining = (thresholdInr - subtotalInr).coerceAtLeast(0)
-    val progress = (subtotalInr.toFloat() / thresholdInr.toFloat()).coerceIn(0f, 1f)
-
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -605,10 +637,10 @@ private fun FreeShippingMeter(
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (remaining == 0) {
-                        "Complimentary Atelier shipping unlocked"
+                    text = if (isFree) {
+                        "Free standard delivery on all products ($deliveryDaysText)"
                     } else {
-                        "Add ${formatInr(remaining)} more for complimentary Atelier shipping"
+                        "Standard delivery ${formatInr(standardFeeInr)} ($deliveryDaysText)"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface
@@ -616,7 +648,7 @@ private fun FreeShippingMeter(
             }
             Spacer(modifier = Modifier.height(8.dp))
             LinearProgressIndicator(
-                progress = { progress },
+                progress = { 1f },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(6.dp)
@@ -631,11 +663,16 @@ private fun FreeShippingMeter(
 @Composable
 private fun BagItemCard(
     item: BagLineItem,
+    canOpenDetail: Boolean,
     onProductClick: () -> Unit,
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
     onRemove: () -> Unit
 ) {
+    val decodedBitmap = remember(item.imageBase64) {
+        item.imageBase64?.let { ImageCompressionUtil.decodeBase64DataUrl(it)?.asImageBitmap() }
+    }
+
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -650,16 +687,48 @@ private fun BagItemCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(
-                painter = painterResource(id = item.product.imageRes),
-                contentDescription = item.product.title,
-                contentScale = ContentScale.Crop,
+            Box(
                 modifier = Modifier
                     .width(84.dp)
                     .height(108.dp)
                     .clip(MaterialTheme.shapes.small)
-                    .clickable { onProductClick() }
-            )
+                    .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                    .then(
+                        if (canOpenDetail) {
+                            Modifier.clickable { onProductClick() }
+                        } else {
+                            Modifier
+                        }
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                when {
+                    item.imageRes != null -> {
+                        Image(
+                            painter = painterResource(id = item.imageRes),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    decodedBitmap != null -> {
+                        Image(
+                            bitmap = decodedBitmap,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    else -> {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = item.title,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
 
             Spacer(modifier = Modifier.width(12.dp))
 
@@ -670,14 +739,20 @@ private fun BagItemCard(
                     verticalAlignment = Alignment.Top
                 ) {
                     Text(
-                        text = item.product.title,
+                        text = item.title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier
                             .weight(1f)
-                            .clickable { onProductClick() }
+                            .then(
+                                if (canOpenDetail) {
+                                    Modifier.clickable { onProductClick() }
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                     IconButton(
                         onClick = onRemove,
@@ -778,9 +853,12 @@ private fun SummaryRow(label: String, value: String) {
 
 @Composable
 private fun OrderConfirmationView(
+    appName: String,
     confirmation: OrderConfirmation,
+    onViewOrders: () -> Unit,
     onContinueShopping: () -> Unit
 ) {
+    val resolvedName = appName.ifBlank { "Zenvy" }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -798,27 +876,48 @@ private fun OrderConfirmationView(
             Column(
                 modifier = Modifier.padding(24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Outlined.CheckCircle,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(52.dp)
+                CutePandaAnimation(
+                    isRunning = false,
+                    modifier = Modifier.size(116.dp)
                 )
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Order Placed",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
                 Text(
-                    text = "Thank you, ${confirmation.customerName}",
+                    text = "Order Placed!",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "Your Zenvy order ${confirmation.orderNumber} is confirmed.",
+                    text = "Thank you, ${confirmation.customerName}. Your $resolvedName order ${confirmation.orderNumber} has been placed.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                SummaryRow("Status", "Order Placed")
                 SummaryRow("Pieces Reserved", "${confirmation.itemCount}")
                 SummaryRow("Delivery", confirmation.deliveryLabel)
                 SummaryRow("Payment", confirmation.paymentMethod.title)
@@ -832,10 +931,22 @@ private fun OrderConfirmationView(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
+                    onClick = onViewOrders,
+                    shape = RoundedCornerShape(50),
+                    contentPadding = PaddingValues(horizontal = 26.dp, vertical = 13.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirmation_view_orders_button")
+                ) {
+                    Text("View My Orders")
+                }
+                OutlinedButton(
                     onClick = onContinueShopping,
                     shape = RoundedCornerShape(50),
                     contentPadding = PaddingValues(horizontal = 26.dp, vertical = 13.dp),
-                    modifier = Modifier.testTag("confirmation_continue_button")
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("confirmation_continue_button")
                 ) {
                     Text("Continue Exploring")
                 }

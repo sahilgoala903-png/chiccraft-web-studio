@@ -2,29 +2,15 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Light Editorial Luxury Palette ("Maison Élise")
-val Alabaster = Color(0xFFFAF7F2)
-val SoftLinen = Color(0xFFF3EDE4)
-val WarmSand = Color(0xFFE7DDD0)
-val PureCream = Color(0xFFFFFFFF)
-val DeepBurgundy = Color(0xFF4A1E28)
-val EspressoInk = Color(0xFF281416)
-val MutedTaupe = Color(0xFF6E625D)
-val ChampagneGold = Color(0xFFB58E58)
-val SoftChampagne = Color(0xFFF3E6D3)
-val TerracottaRose = Color(0xFFA65D57)
-val RoseBlush = Color(0xFFF6E4E1)
-val HairlineWarm = Color(0xFFE2D7CA)
-
-// Dark Velvet Noir Palette
-val VelvetNoir = Color(0xFF141011)
-val CharcoalPlum = Color(0xFF1E1719)
-val SmokedUmber = Color(0xFF2A2023)
-val WarmIvory = Color(0xFFF5EFE6)
-val SoftStone = Color(0xFFC2B5AE)
-val GildedChampagne = Color(0xFFD8B786)
-val RoseSilk = Color(0xFFE2A9A3)
-val DarkHairline = Color(0xFF362B2E)
+// Clean White & Soft Beige Boutique Palette ("ZENVY")
+val PureWhite = Color(0xFFFFFFFF)
+val SoftCreamCard = Color(0xFFF7F3EC)
+val WarmBeige = Color(0xFFEFE8DC)
+val CrispBlack = Color(0xFF111111)
+val MutedCharcoal = Color(0xFF5D5750)
+val WarmTaupeAccent = Color(0xFF8A7259)
+val SoftBeigeBorder = Color(0xFFE5DDD0)
+val SoftRoseError = Color(0xFFB33A3A)
 
 // Product Swatch Colors
 val SwatchIvory = Color(0xFFF6F1E7)

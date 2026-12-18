@@ -67,6 +67,46 @@ object ImageCompressionUtil {
         }
     }
 
+    suspend fun compressDrawableToJpegDataUrl(
+        context: Context,
+        drawableResId: Int,
+        maxWidthPx: Int = 360,
+        qualityPercent: Int = 68
+    ): String? = withContext(Dispatchers.IO) {
+        try {
+            val boundsOptions = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeResource(context.resources, drawableResId, boundsOptions)
+            val origWidth = boundsOptions.outWidth
+            var sampleSize = 1
+            while (origWidth > 0 && origWidth / sampleSize > maxWidthPx * 2) {
+                sampleSize *= 2
+            }
+            val decodeOptions = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = BitmapFactory.decodeResource(context.resources, drawableResId, decodeOptions)
+                ?: return@withContext null
+
+            val scaledBitmap = if (decoded.width > maxWidthPx) {
+                val targetHeight = (decoded.height * (maxWidthPx.toFloat() / decoded.width.toFloat()))
+                    .roundToInt()
+                    .coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, maxWidthPx, targetHeight, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val out = ByteArrayOutputStream()
+            scaledBitmap.compress(Bitmap.CompressFormat.JPEG, qualityPercent, out)
+            scaledBitmap.recycle()
+
+            val base64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            "data:image/jpeg;base64,$base64"
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     fun decodeBase64DataUrl(dataUrl: String): Bitmap? {
         return try {
             val cleanBase64 = if (dataUrl.contains(",")) {

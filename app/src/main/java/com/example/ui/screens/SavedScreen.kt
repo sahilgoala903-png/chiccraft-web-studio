@@ -53,7 +53,7 @@ fun SavedScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
-    onAdminClick: () -> Unit,
+    onSecretAdminTrigger: () -> Unit,
     onBrowseCollectionsClick: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
     onToggleWishlist: (String) -> Unit,
@@ -65,8 +65,10 @@ fun SavedScreen(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
             onBagClick = onBagClick,
-            isAdminLoggedIn = uiState.isAdminLoggedIn,
-            onAdminClick = onAdminClick
+            onLogoSecretAdminTrigger = onSecretAdminTrigger,
+            appName = uiState.storeConfig.appName,
+            brandSubtitle = uiState.storeConfig.brandSubtitle,
+            logoImageBase64 = uiState.storeConfig.logoImageBase64
         )
 
         if (uiState.savedProducts.isEmpty()) {

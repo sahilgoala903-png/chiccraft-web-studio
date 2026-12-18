@@ -1,79 +1,53 @@
 package com.example.ui.theme
 
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
-private val LightColorScheme = lightColorScheme(
-    primary = DeepBurgundy,
-    onPrimary = PureCream,
-    primaryContainer = RoseBlush,
-    onPrimaryContainer = EspressoInk,
-    secondary = ChampagneGold,
-    onSecondary = PureCream,
-    secondaryContainer = SoftChampagne,
-    onSecondaryContainer = EspressoInk,
-    tertiary = TerracottaRose,
-    onTertiary = PureCream,
-    background = Alabaster,
-    onBackground = EspressoInk,
-    surface = Alabaster,
-    onSurface = EspressoInk,
-    surfaceVariant = SoftLinen,
-    onSurfaceVariant = MutedTaupe,
-    surfaceContainerLowest = PureCream,
-    surfaceContainerLow = SoftLinen,
-    surfaceContainer = WarmSand,
-    outline = HairlineWarm,
-    outlineVariant = WarmSand
-)
-
-private val DarkColorScheme = darkColorScheme(
-    primary = GildedChampagne,
-    onPrimary = VelvetNoir,
-    primaryContainer = SmokedUmber,
-    onPrimaryContainer = WarmIvory,
-    secondary = RoseSilk,
-    onSecondary = VelvetNoir,
-    secondaryContainer = CharcoalPlum,
-    onSecondaryContainer = WarmIvory,
-    tertiary = TerracottaRose,
-    onTertiary = WarmIvory,
-    background = VelvetNoir,
-    onBackground = WarmIvory,
-    surface = VelvetNoir,
-    onSurface = WarmIvory,
-    surfaceVariant = CharcoalPlum,
-    onSurfaceVariant = SoftStone,
-    surfaceContainerLowest = CharcoalPlum,
-    surfaceContainerLow = SmokedUmber,
-    surfaceContainer = SmokedUmber,
-    outline = DarkHairline,
-    outlineVariant = CharcoalPlum
+private val ZenvyWhiteColorScheme = lightColorScheme(
+    primary = CrispBlack,
+    onPrimary = PureWhite,
+    primaryContainer = WarmBeige,
+    onPrimaryContainer = CrispBlack,
+    secondary = WarmTaupeAccent,
+    onSecondary = PureWhite,
+    secondaryContainer = SoftCreamCard,
+    onSecondaryContainer = CrispBlack,
+    tertiary = WarmTaupeAccent,
+    onTertiary = PureWhite,
+    background = PureWhite,
+    onBackground = CrispBlack,
+    surface = PureWhite,
+    onSurface = CrispBlack,
+    surfaceVariant = SoftCreamCard,
+    onSurfaceVariant = MutedCharcoal,
+    surfaceContainerLowest = SoftCreamCard,
+    surfaceContainerLow = SoftCreamCard,
+    surfaceContainer = WarmBeige,
+    outline = SoftBeigeBorder,
+    outlineVariant = WarmBeige,
+    error = SoftRoseError,
+    onError = PureWhite
 )
 
 val MaisonShapes = Shapes(
-    extraSmall = RoundedCornerShape(4.dp),
-    small = RoundedCornerShape(8.dp),
-    medium = RoundedCornerShape(14.dp),
-    large = RoundedCornerShape(20.dp),
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(22.dp),
     extraLarge = RoundedCornerShape(28.dp)
 )
 
 @Composable
 fun MaisonEliseTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = ZenvyWhiteColorScheme,
         typography = MaisonTypography,
         shapes = MaisonShapes,
         content = content

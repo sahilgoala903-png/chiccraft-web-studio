@@ -1,9 +1,13 @@
 package com.example
 
+import android.content.Context
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -11,15 +15,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.ShoppingBag
-import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Checkroom
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.ShoppingBag
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -30,16 +34,25 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -51,31 +64,75 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.model.FashionProduct
 import com.example.data.model.FirestoreProduct
+import com.example.data.model.toDetailModel
 import com.example.ui.components.AdminAlertDialog
 import com.example.ui.components.AdminPanelSheet
 import com.example.ui.components.AdminPinDialog
 import com.example.ui.components.DeleteProductConfirmDialog
+import com.example.ui.components.WelcomePopupOverlay
+import com.example.ui.components.ZenvySplashScreen
 import com.example.ui.navigation.StorefrontRoutes
 import com.example.ui.screens.AtelierHomeScreen
 import com.example.ui.screens.BagAndCheckoutScreen
 import com.example.ui.screens.CollectionsScreen
 import com.example.ui.screens.LookbookScreen
+import com.example.ui.screens.OrdersScreen
 import com.example.ui.screens.ProductDetailScreen
 import com.example.ui.screens.SavedScreen
 import com.example.ui.theme.MaisonEliseTheme
 import com.example.ui.viewmodel.StorefrontViewModel
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MaisonEliseTheme {
-                MaisonEliseApp()
+            MaisonEliseTheme(darkTheme = false) {
+                val prefs = remember {
+                    getSharedPreferences("zenvy_admin_prefs", Context.MODE_PRIVATE)
+                }
+                val cachedAppName = remember { prefs.getString("cached_brand_app_name", "ZENVY") ?: "ZENVY" }
+                val cachedLogoBase64 = remember { prefs.getString("cached_brand_logo_base64", "") ?: "" }
+                val cachedWelcomeEnabled = remember { prefs.getBoolean("cached_welcome_enabled", true) }
+
+                var showSplash by rememberSaveable { mutableStateOf(true) }
+                var showWelcomePopup by rememberSaveable { mutableStateOf(cachedWelcomeEnabled) }
+
+                LaunchedEffect(showSplash) {
+                    if (showSplash) {
+                        delay(2500)
+                        showSplash = false
+                    }
+                }
+
+                Crossfade(
+                    targetState = showSplash,
+                    animationSpec = tween(durationMillis = 350),
+                    label = "splash_transition"
+                ) { splashVisible ->
+                    if (splashVisible) {
+                        ZenvySplashScreen(
+                            appName = cachedAppName,
+                            logoImageBase64 = cachedLogoBase64
+                        )
+                    } else {
+                        MaisonEliseApp(
+                            showWelcomePopup = showWelcomePopup,
+                            onDismissWelcomePopup = { showWelcomePopup = false }
+                        )
+                    }
+                }
             }
         }
     }
+}
+
+private sealed interface PendingDeleteTarget {
+    data class FirestoreItem(val product: FirestoreProduct) : PendingDeleteTarget
+    data class SampleItem(val product: FashionProduct) : PendingDeleteTarget
 }
 
 private data class TopLevelDestination(
@@ -102,11 +159,11 @@ private val topLevelDestinations = listOf(
         testTag = "nav_collections"
     ),
     TopLevelDestination(
-        route = StorefrontRoutes.ROUTE_LOOKBOOK,
-        labelRes = R.string.nav_lookbook,
-        selectedIcon = Icons.Filled.AutoAwesome,
-        unselectedIcon = Icons.Outlined.AutoAwesome,
-        testTag = "nav_lookbook"
+        route = StorefrontRoutes.ROUTE_ORDERS,
+        labelRes = R.string.nav_orders,
+        selectedIcon = Icons.Filled.ReceiptLong,
+        unselectedIcon = Icons.Outlined.ReceiptLong,
+        testTag = "nav_orders"
     ),
     TopLevelDestination(
         route = StorefrontRoutes.ROUTE_SAVED,
@@ -125,7 +182,11 @@ private val topLevelDestinations = listOf(
 )
 
 @Composable
-fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
+fun MaisonEliseApp(
+    showWelcomePopup: Boolean = false,
+    onDismissWelcomePopup: () -> Unit = {},
+    viewModel: StorefrontViewModel = viewModel()
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -133,11 +194,14 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
 
     var showPinPrompt by remember { mutableStateOf(false) }
     var adminAlertMessage by remember { mutableStateOf<String?>(null) }
-    var pendingDeleteProduct by remember { mutableStateOf<FirestoreProduct?>(null) }
+    var pendingDeleteTarget by remember { mutableStateOf<PendingDeleteTarget?>(null) }
+    var pendingBuyNowCheckout by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val coroutineScope = rememberCoroutineScope()
 
     val isTopLevelRoute = topLevelDestinations.any { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
-    }
+    } || currentDestination?.hierarchy?.any { it.route == StorefrontRoutes.ROUTE_LOOKBOOK } == true
 
     fun navigateTopLevel(route: String) {
         navController.navigate(route) {
@@ -149,12 +213,22 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
         }
     }
 
-    fun handleAdminButtonClick() {
-        if (uiState.isAdminLoggedIn) {
-            viewModel.openAdminPanel()
-        } else {
-            showPinPrompt = true
+    fun showCartAddedSnackbar(itemName: String) {
+        coroutineScope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "$itemName added to cart",
+                actionLabel = "View Bag",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                navigateTopLevel(StorefrontRoutes.ROUTE_BAG)
+            }
         }
+    }
+
+    fun handleSecretAdminTrigger() {
+        showPinPrompt = true
     }
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -162,12 +236,13 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
 
         Scaffold(
             contentWindowInsets = WindowInsets.safeDrawing,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
                 if (isTopLevelRoute && !useRail) {
                     NavigationBar(
                         containerColor = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp
+                        tonalElevation = 0.dp
                     ) {
                         topLevelDestinations.forEach { dest ->
                             val selected = currentDestination?.hierarchy?.any { it.route == dest.route } == true
@@ -185,7 +260,10 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                                 label = {
                                     Text(
                                         text = stringResource(dest.labelRes),
-                                        style = MaterialTheme.typography.labelSmall
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 modifier = Modifier.testTag(dest.testTag)
@@ -220,7 +298,10 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                                 label = {
                                     Text(
                                         text = stringResource(dest.labelRes),
-                                        style = MaterialTheme.typography.labelSmall
+                                        style = MaterialTheme.typography.labelSmall,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 },
                                 modifier = Modifier.testTag(dest.testTag)
@@ -239,18 +320,36 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
-                            onAdminClick = ::handleAdminButtonClick,
-                            onExploreCollectionClick = { category ->
-                                viewModel.selectCategory(category)
+                            onSecretAdminTrigger = ::handleSecretAdminTrigger,
+                            onExploreCollectionClick = { categoryName ->
+                                viewModel.selectCategoryName(categoryName)
                                 navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS)
                             },
                             onOpenLookbookClick = { navigateTopLevel(StorefrontRoutes.ROUTE_LOOKBOOK) },
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
                             },
+                            onFirestoreProductClick = { remoteProduct ->
+                                navController.navigate(StorefrontRoutes.firestoreProductDetail(remoteProduct.id))
+                            },
                             onToggleWishlist = viewModel::toggleWishlist,
+                            onAddFirestoreToCart = { remoteProduct ->
+                                viewModel.addFirestoreProductToBag(remoteProduct)
+                                showCartAddedSnackbar(remoteProduct.name)
+                            },
+                            onAddSampleToCart = { product ->
+                                viewModel.addToBag(
+                                    productId = product.id,
+                                    size = product.sizes.first(),
+                                    colorName = product.swatches.first().name
+                                )
+                                showCartAddedSnackbar(product.title)
+                            },
                             onRequestDeleteFirestoreProduct = { remoteProduct ->
-                                pendingDeleteProduct = remoteProduct
+                                pendingDeleteTarget = PendingDeleteTarget.FirestoreItem(remoteProduct)
+                            },
+                            onRequestDeleteSampleProduct = { sampleProduct ->
+                                pendingDeleteTarget = PendingDeleteTarget.SampleItem(sampleProduct)
                             }
                         )
                     }
@@ -259,14 +358,35 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                         CollectionsScreen(
                             uiState = uiState,
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
-                            onAdminClick = ::handleAdminButtonClick,
+                            onSecretAdminTrigger = ::handleSecretAdminTrigger,
                             onSearchQueryChange = viewModel::updateSearchQuery,
-                            onCategorySelected = viewModel::selectCategory,
+                            onCategorySelected = viewModel::selectCategoryName,
                             onSortOptionSelected = viewModel::selectSortOption,
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
                             },
-                            onToggleWishlist = viewModel::toggleWishlist
+                            onFirestoreProductClick = { remoteProduct ->
+                                navController.navigate(StorefrontRoutes.firestoreProductDetail(remoteProduct.id))
+                            },
+                            onToggleWishlist = viewModel::toggleWishlist,
+                            onAddFirestoreToCart = { remoteProduct ->
+                                viewModel.addFirestoreProductToBag(remoteProduct)
+                                showCartAddedSnackbar(remoteProduct.name)
+                            },
+                            onAddSampleToCart = { product ->
+                                viewModel.addToBag(
+                                    productId = product.id,
+                                    size = product.sizes.first(),
+                                    colorName = product.swatches.first().name
+                                )
+                                showCartAddedSnackbar(product.title)
+                            },
+                            onRequestDeleteFirestoreProduct = { remoteProduct ->
+                                pendingDeleteTarget = PendingDeleteTarget.FirestoreItem(remoteProduct)
+                            },
+                            onRequestDeleteSampleProduct = { sampleProduct ->
+                                pendingDeleteTarget = PendingDeleteTarget.SampleItem(sampleProduct)
+                            }
                         )
                     }
 
@@ -275,7 +395,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
-                            onAdminClick = ::handleAdminButtonClick,
+                            onSecretAdminTrigger = ::handleSecretAdminTrigger,
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
                             }
@@ -287,7 +407,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
-                            onAdminClick = ::handleAdminButtonClick,
+                            onSecretAdminTrigger = ::handleSecretAdminTrigger,
                             onBrowseCollectionsClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
@@ -303,14 +423,40 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                         )
                     }
 
+                    composable(StorefrontRoutes.ROUTE_ORDERS) {
+                        OrdersScreen(
+                            uiState = uiState,
+                            onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
+                            onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
+                            onSecretAdminTrigger = ::handleSecretAdminTrigger,
+                            onBrowseCollectionsClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
+                            onOrderItemClick = { orderItem ->
+                                if (orderItem.productId.startsWith("firestore_")) {
+                                    val docId = orderItem.productId.removePrefix("firestore_")
+                                    if (uiState.firestoreProducts.any { it.id == docId }) {
+                                        navController.navigate(StorefrontRoutes.firestoreProductDetail(docId))
+                                    }
+                                } else if (viewModel.findProduct(orderItem.productId) != null) {
+                                    navController.navigate(StorefrontRoutes.productDetail(orderItem.productId))
+                                }
+                            }
+                        )
+                    }
+
                     composable(StorefrontRoutes.ROUTE_BAG) {
                         BagAndCheckoutScreen(
                             uiState = uiState,
+                            autoOpenCheckout = pendingBuyNowCheckout,
+                            onAutoOpenCheckoutConsumed = { pendingBuyNowCheckout = false },
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
-                            onAdminClick = ::handleAdminButtonClick,
+                            onSecretAdminTrigger = ::handleSecretAdminTrigger,
                             onBrowseCollectionsClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
+                            onViewOrdersClick = { navigateTopLevel(StorefrontRoutes.ROUTE_ORDERS) },
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
+                            },
+                            onFirestoreProductClick = { remoteId ->
+                                navController.navigate(StorefrontRoutes.firestoreProductDetail(remoteId))
                             },
                             onIncrementItem = viewModel::incrementBagItem,
                             onDecrementItem = viewModel::decrementBagItem,
@@ -329,21 +475,36 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                         route = StorefrontRoutes.ROUTE_PRODUCT_DETAIL,
                         arguments = listOf(navArgument("productId") { type = NavType.StringType })
                     ) { entry ->
-                        val productId = entry.arguments?.getString("productId").orEmpty()
-                        val product = viewModel.findProduct(productId) ?: uiState.products.first()
-                        ProductDetailScreen(
-                            product = product,
-                            isWishlisted = uiState.wishlistIds.contains(product.id),
-                            onBackClick = { navController.popBackStack() },
-                            onToggleWishlist = { viewModel.toggleWishlist(product.id) },
-                            onAddToBag = { size, colorName ->
-                                viewModel.addToBag(product.id, size, colorName)
-                            },
-                            onOpenBagClick = {
-                                navController.popBackStack()
-                                navigateTopLevel(StorefrontRoutes.ROUTE_BAG)
-                            }
-                        )
+                        val rawArg = Uri.decode(entry.arguments?.getString("productId").orEmpty())
+                        val detailModel = if (rawArg.startsWith(StorefrontRoutes.FIRESTORE_ID_PREFIX)) {
+                            val docId = rawArg.removePrefix(StorefrontRoutes.FIRESTORE_ID_PREFIX)
+                            uiState.firestoreProducts.find { it.id == docId }?.toDetailModel()
+                        } else {
+                            (viewModel.findProduct(rawArg) ?: uiState.products.firstOrNull())?.toDetailModel()
+                        }
+                        if (detailModel != null) {
+                            ProductDetailScreen(
+                                product = detailModel,
+                                isWishlisted = uiState.wishlistIds.contains(detailModel.wishlistId),
+                                standardShippingFeeInr = uiState.standardShippingFeeInr,
+                                standardDeliveryEta = uiState.standardDeliveryEta,
+                                onBackClick = { navController.popBackStack() },
+                                onToggleWishlist = { viewModel.toggleWishlist(detailModel.wishlistId) },
+                                onAddToCart = { size, colorName, qty ->
+                                    viewModel.addDetailToBag(detailModel, size, colorName, qty)
+                                },
+                                onBuyNow = { size, colorName, qty ->
+                                    viewModel.addDetailToBag(detailModel, size, colorName, qty)
+                                    pendingBuyNowCheckout = true
+                                    navController.popBackStack()
+                                    navigateTopLevel(StorefrontRoutes.ROUTE_BAG)
+                                },
+                                onOpenBagClick = {
+                                    navController.popBackStack()
+                                    navigateTopLevel(StorefrontRoutes.ROUTE_BAG)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -352,6 +513,8 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
 
     if (showPinPrompt) {
         AdminPinDialog(
+            logoImageBase64 = uiState.storeConfig.logoImageBase64,
+            appName = uiState.storeConfig.appName,
             onDismiss = { showPinPrompt = false },
             onSubmitPin = { enteredPin ->
                 showPinPrompt = false
@@ -367,36 +530,129 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
     if (uiState.showAdminPanel) {
         AdminPanelSheet(
             isSubmitting = uiState.isSubmittingAdminProduct,
+            storeConfig = uiState.storeConfig,
+            firestoreProducts = uiState.firestoreProducts,
+            sampleProducts = uiState.products,
+            adminOrders = uiState.adminOrders,
+            unseenOrdersCount = uiState.unseenAdminOrdersCount,
             onDismiss = viewModel::closeAdminPanel,
             onLogout = viewModel::logoutAdmin,
-            onAddProduct = { uri, name, price, size, resetForm ->
-                viewModel.addFirestoreProduct(
-                    photoUri = uri,
+            onSaveProduct = { editingId, promotingSample, existingImg, photoUri, name, price, oldPrice, desc, cat, sizes, inStock, resetForm ->
+                viewModel.saveProductFromAdmin(
+                    editingFirestoreId = editingId,
+                    promotingSampleProduct = promotingSample,
+                    existingImageBase64 = existingImg,
+                    photoUri = photoUri,
                     name = name,
                     price = price,
-                    size = size,
-                    onSuccess = {
+                    oldPrice = oldPrice,
+                    description = desc,
+                    category = cat,
+                    sizes = sizes,
+                    inStock = inStock,
+                    onSuccess = { msg ->
                         resetForm()
-                        adminAlertMessage = "Done! Product added."
+                        adminAlertMessage = msg
                     },
-                    onError = { errorMsg ->
-                        adminAlertMessage = errorMsg
-                    }
+                    onError = { err -> adminAlertMessage = err }
                 )
-            }
+            },
+            onDeleteFirestoreProduct = { remote ->
+                pendingDeleteTarget = PendingDeleteTarget.FirestoreItem(remote)
+            },
+            onDeleteSampleProduct = { sample ->
+                pendingDeleteTarget = PendingDeleteTarget.SampleItem(sample)
+            },
+            onSaveBanner = { photoUri, existingBase64, heading, subtext, buttonText ->
+                viewModel.saveBannerConfig(
+                    photoUri = photoUri,
+                    existingBannerBase64 = existingBase64,
+                    heading = heading,
+                    subtext = subtext,
+                    buttonText = buttonText,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onSaveBrand = { photoUri, existingLogoBase64, appName ->
+                viewModel.saveLogoAndNameConfig(
+                    photoUri = photoUri,
+                    existingLogoBase64 = existingLogoBase64,
+                    appName = appName,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onSaveWelcome = { photoUri, existingPandaBase64, enabled, heading, text ->
+                viewModel.saveWelcomePopupConfig(
+                    photoUri = photoUri,
+                    existingPandaBase64 = existingPandaBase64,
+                    enabled = enabled,
+                    heading = heading,
+                    text = text,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onSaveCategory = { editingId, catName, photoUri, existingImg, resetForm ->
+                viewModel.saveCategoryFromAdmin(
+                    editingCategoryId = editingId,
+                    name = catName,
+                    photoUri = photoUri,
+                    existingImageBase64 = existingImg,
+                    onSuccess = { msg ->
+                        resetForm()
+                        adminAlertMessage = msg
+                    },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onDeleteCategory = { cat ->
+                viewModel.deleteCategoryFromAdmin(
+                    categoryId = cat.id,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onSaveDelivery = { isFree, chargeText, daysText ->
+                viewModel.saveDeliveryConfig(
+                    isFree = isFree,
+                    chargeText = chargeText,
+                    daysText = daysText,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onSaveAnnouncement = { enabled, text ->
+                viewModel.saveAnnouncementConfig(
+                    enabled = enabled,
+                    text = text,
+                    onSuccess = { msg -> adminAlertMessage = msg },
+                    onError = { err -> adminAlertMessage = err }
+                )
+            },
+            onMarkOrderSeen = viewModel::markAdminOrderSeen,
+            onMarkAllOrdersSeen = viewModel::markAllAdminOrdersSeen
         )
     }
 
-    val productToDelete = pendingDeleteProduct
-    if (productToDelete != null) {
+    val deleteTarget = pendingDeleteTarget
+    if (deleteTarget != null) {
         DeleteProductConfirmDialog(
             onConfirm = {
-                pendingDeleteProduct = null
-                viewModel.deleteFirestoreProduct(productToDelete.id) { err ->
-                    adminAlertMessage = err
+                pendingDeleteTarget = null
+                when (deleteTarget) {
+                    is PendingDeleteTarget.FirestoreItem -> {
+                        viewModel.deleteFirestoreProduct(deleteTarget.product.id) { err ->
+                            adminAlertMessage = err
+                        }
+                    }
+                    is PendingDeleteTarget.SampleItem -> {
+                        viewModel.deleteSampleProduct(deleteTarget.product.id)
+                    }
                 }
             },
-            onDismiss = { pendingDeleteProduct = null }
+            onDismiss = { pendingDeleteTarget = null }
         )
     }
 
@@ -404,7 +660,21 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
     if (alertMsg != null) {
         AdminAlertDialog(
             message = alertMsg,
+            logoImageBase64 = uiState.storeConfig.logoImageBase64,
+            appName = uiState.storeConfig.appName,
             onDismiss = { adminAlertMessage = null }
+        )
+    }
+
+    if (showWelcomePopup && uiState.storeConfig.welcomeEnabled) {
+        WelcomePopupOverlay(
+            appName = uiState.storeConfig.appName,
+            heading = uiState.storeConfig.welcomeHeading,
+            subtext = uiState.storeConfig.welcomeText,
+            logoImageBase64 = uiState.storeConfig.logoImageBase64,
+            pandaImageBase64 = uiState.storeConfig.welcomePandaImageBase64,
+            onShopNowClick = onDismissWelcomePopup,
+            onDismiss = onDismissWelcomePopup
         )
     }
 }

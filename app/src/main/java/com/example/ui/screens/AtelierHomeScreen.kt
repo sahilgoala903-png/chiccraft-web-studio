@@ -1,7 +1,5 @@
 package com.example.ui.screens
 
-import android.content.Intent
-import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -13,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,52 +32,61 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
-import com.example.data.model.FashionCategory
 import com.example.data.model.FashionProduct
 import com.example.data.model.FirestoreProduct
+import com.example.data.model.StoreAppConfig
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.ComplimentaryShippingTicker
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.EditorialProductCard
 import com.example.ui.components.LiveFirestoreProductCard
 import com.example.ui.viewmodel.StorefrontUiState
+import com.example.util.ImageCompressionUtil
 
 @Composable
 fun AtelierHomeScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
-    onAdminClick: () -> Unit,
-    onExploreCollectionClick: (FashionCategory) -> Unit,
+    onSecretAdminTrigger: () -> Unit,
+    onExploreCollectionClick: (String) -> Unit,
     onOpenLookbookClick: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
+    onFirestoreProductClick: (FirestoreProduct) -> Unit,
     onToggleWishlist: (String) -> Unit,
+    onAddFirestoreToCart: (FirestoreProduct) -> Unit,
+    onAddSampleToCart: (FashionProduct) -> Unit,
     onRequestDeleteFirestoreProduct: (FirestoreProduct) -> Unit,
+    onRequestDeleteSampleProduct: (FashionProduct) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
+    val config = uiState.storeConfig
 
     Column(modifier = modifier.fillMaxSize()) {
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
             onBagClick = onBagClick,
-            isAdminLoggedIn = uiState.isAdminLoggedIn,
-            onAdminClick = onAdminClick
+            onLogoSecretAdminTrigger = onSecretAdminTrigger,
+            appName = config.appName,
+            brandSubtitle = config.brandSubtitle,
+            logoImageBase64 = config.logoImageBase64
         )
 
         LazyColumn(
@@ -86,20 +94,24 @@ fun AtelierHomeScreen(
             contentPadding = PaddingValues(bottom = 28.dp)
         ) {
             item {
-                ComplimentaryShippingTicker()
+                ComplimentaryShippingTicker(
+                    enabled = config.announcementEnabled,
+                    announcementText = config.announcementText
+                )
             }
 
-            // Editorial Hero Campaign Banner
+            // Dynamic Editorial Hero Banner
             item {
                 HeroEditorialBanner(
-                    onExploreClick = { onExploreCollectionClick(FashionCategory.ALL) },
+                    config = config,
+                    onExploreClick = { onExploreCollectionClick("All") },
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
                 )
             }
 
-            // Shop by Silhouette Pills
+            // Shop by Category Pills
             item {
-                Column(modifier = Modifier.padding(top = 6.dp)) {
+                Column(modifier = Modifier.padding(top = 8.dp)) {
                     Text(
                         text = stringResource(R.string.section_categories),
                         style = MaterialTheme.typography.headlineMedium,
@@ -108,24 +120,25 @@ fun AtelierHomeScreen(
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     CategoryFilterRow(
-                        selectedCategory = uiState.selectedCategory,
-                        onCategorySelected = { cat -> onExploreCollectionClick(cat) }
+                        categories = config.categories,
+                        selectedCategoryName = uiState.selectedCategoryName,
+                        onCategoryNameSelected = { catName -> onExploreCollectionClick(catName) }
                     )
                 }
             }
 
-            // Curated Arrivals Header
+            // New Arrivals Header
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 14.dp),
+                        .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 14.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Column {
                         Text(
-                            text = "SEASONAL EDIT",
+                            text = "${config.appName.uppercase()} EDIT",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.secondary
                         )
@@ -140,14 +153,14 @@ fun AtelierHomeScreen(
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .clickable { onExploreCollectionClick(FashionCategory.ALL) }
+                            .clickable { onExploreCollectionClick("All") }
                             .padding(vertical = 8.dp, horizontal = 4.dp)
                             .testTag("home_view_all_link")
                     )
                 }
             }
 
-            // Live Firestore Products in Curated Arrivals
+            // Live Firestore Products in New Arrivals
             if (uiState.firestoreProducts.isNotEmpty()) {
                 item {
                     BoxWithConstraints(
@@ -167,12 +180,8 @@ fun AtelierHomeScreen(
                                         LiveFirestoreProductCard(
                                             product = remoteProduct,
                                             isAdminLoggedIn = uiState.isAdminLoggedIn,
-                                            onOrderWhatsAppClick = {
-                                                val message = "Hi Zenvy, I want to order this: ${remoteProduct.name} (Rs ${remoteProduct.price})"
-                                                val url = "https://wa.me/918638687951?text=${Uri.encode(message)}"
-                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                                context.startActivity(intent)
-                                            },
+                                            onProductClick = { onFirestoreProductClick(remoteProduct) },
+                                            onAddToCartClick = { onAddFirestoreToCart(remoteProduct) },
                                             onDeleteClick = { onRequestDeleteFirestoreProduct(remoteProduct) },
                                             modifier = Modifier.weight(1f)
                                         )
@@ -187,33 +196,38 @@ fun AtelierHomeScreen(
                 }
             }
 
-            // Responsive 2-col or 3-col Grid of Featured Products
-            item {
-                val arrivals = uiState.featuredProducts.ifEmpty { uiState.products.take(4) }
-                BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
-                    val columns = if (maxWidth >= 600.dp) 3 else 2
-                    val rows = arrivals.chunked(columns)
-                    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        rows.forEach { rowItems ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(14.dp)
-                            ) {
-                                rowItems.forEach { product ->
-                                    EditorialProductCard(
-                                        product = product,
-                                        isWishlisted = uiState.wishlistIds.contains(product.id),
-                                        onProductClick = { onProductClick(product) },
-                                        onWishlistToggle = { onToggleWishlist(product.id) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-                                repeat(columns - rowItems.size) {
-                                    Spacer(modifier = Modifier.weight(1f))
+            // Responsive 2-col or 3-col Grid of Sample Boutique Products
+            if (uiState.featuredProducts.isNotEmpty()) {
+                item {
+                    val arrivals = uiState.featuredProducts
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                    ) {
+                        val columns = if (maxWidth >= 600.dp) 3 else 2
+                        val rows = arrivals.chunked(columns)
+                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                            rows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    rowItems.forEach { product ->
+                                        EditorialProductCard(
+                                            product = product,
+                                            isWishlisted = uiState.wishlistIds.contains(product.id),
+                                            onProductClick = { onProductClick(product) },
+                                            onWishlistToggle = { onToggleWishlist(product.id) },
+                                            onAddToCartClick = { onAddSampleToCart(product) },
+                                            isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                            onDeleteClick = { onRequestDeleteSampleProduct(product) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(columns - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
                                 }
                             }
                         }
@@ -232,6 +246,7 @@ fun AtelierHomeScreen(
             // Boutique Craftsmanship Footer
             item {
                 AtelierPromiseFooter(
+                    appName = config.appName,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
             }
@@ -241,92 +256,199 @@ fun AtelierHomeScreen(
 
 @Composable
 private fun HeroEditorialBanner(
+    config: StoreAppConfig,
     onExploreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(340.dp)
-            .clip(MaterialTheme.shapes.large)
-            .clickable { onExploreClick() }
-            .testTag("hero_banner_card")
-    ) {
-        Image(
-            painter = painterResource(id = R.drawable.img_hero_editorial_1797268872408),
-            contentDescription = "Autumn winter silk trench editorial campaign",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+    val customBannerBitmap = remember(config.bannerImageBase64) {
+        if (config.bannerImageBase64.isNotBlank()) {
+            ImageCompressionUtil.decodeBase64DataUrl(config.bannerImageBase64)?.asImageBitmap()
+        } else {
+            null
+        }
+    }
+    val heading = config.bannerHeading.ifBlank { stringResource(R.string.hero_title) }
+    val subtext = config.bannerSubtext.trim()
+    val buttonText = config.bannerButtonText.ifBlank { stringResource(R.string.hero_cta) }
 
-        // Warm editorial vignette scrim
-        Box(
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val isWide = maxWidth >= 600.dp
+        val bannerAspect = 736f / 1234f
+
+        Surface(
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            Color.Black.copy(alpha = 0.08f),
-                            Color.Black.copy(alpha = 0.25f),
-                            Color(0xFF1F1114).copy(alpha = 0.82f)
-                        )
-                    )
+                .fillMaxWidth()
+                .then(
+                    if (isWide) {
+                        Modifier.height(480.dp)
+                    } else {
+                        Modifier.aspectRatio(bannerAspect)
+                    }
                 )
-        )
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(22.dp)
+                .clip(MaterialTheme.shapes.large)
+                .clickable { onExploreClick() }
+                .testTag("hero_banner_card")
         ) {
-            Surface(
-                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(50)
-            ) {
-                Text(
-                    text = stringResource(R.string.hero_kicker),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSecondary,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-            }
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 28.dp, vertical = 24.dp),
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = heading,
+                            style = MaterialTheme.typography.displayMedium.copy(
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        )
 
-            Spacer(modifier = Modifier.height(10.dp))
+                        if (subtext.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = subtext,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
 
-            Text(
-                text = stringResource(R.string.hero_title),
-                style = MaterialTheme.typography.displayMedium.copy(color = Color.White)
-            )
+                        Spacer(modifier = Modifier.height(20.dp))
 
-            Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = onExploreClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                            modifier = Modifier.testTag("hero_explore_button")
+                        ) {
+                            Text(
+                                text = buttonText,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
 
-            Text(
-                text = "Bias-cut mulberry silk, Belgian flax tailoring, and Florentine calfskin crafted in limited runs.",
-                style = MaterialTheme.typography.bodyMedium.copy(color = Color.White.copy(alpha = 0.88f))
-            )
+                    if (customBannerBitmap != null) {
+                        Image(
+                            bitmap = customBannerBitmap,
+                            contentDescription = heading,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.banner),
+                            contentDescription = heading,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                        )
+                    }
+                }
+            } else {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (customBannerBitmap != null) {
+                        Image(
+                            bitmap = customBannerBitmap,
+                            contentDescription = heading,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Image(
+                            painter = painterResource(id = R.drawable.banner),
+                            contentDescription = heading,
+                            contentScale = ContentScale.Fit,
+                            alignment = Alignment.TopCenter,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.66f to Color.Transparent,
+                                    0.83f to Color.White.copy(alpha = 0.88f),
+                                    1.0f to Color.White.copy(alpha = 0.96f)
+                                )
+                            )
+                    )
 
-            Button(
-                onClick = onExploreClick,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color.White,
-                    contentColor = Color(0xFF281416)
-                ),
-                shape = RoundedCornerShape(50),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 12.dp),
-                modifier = Modifier.testTag("hero_explore_button")
-            ) {
-                Text(
-                    text = stringResource(R.string.hero_cta),
-                    style = MaterialTheme.typography.labelLarge
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                Icon(
-                    imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp)
-                )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp, vertical = 20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = heading,
+                            style = MaterialTheme.typography.headlineLarge.copy(
+                                color = MaterialTheme.colorScheme.onBackground
+                            ),
+                            textAlign = TextAlign.Center
+                        )
+
+                        if (subtext.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = subtext,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Button(
+                            onClick = onExploreClick,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            shape = RoundedCornerShape(50),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                            modifier = Modifier.testTag("hero_explore_button")
+                        ) {
+                            Text(
+                                text = buttonText,
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -391,7 +513,7 @@ private fun LookbookEditorialTeaser(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Four curated silhouettes styled by our studio directors — shop every piece straight from the page.",
+                    text = "Four curated outfits styled for everyday elegance — shop every piece straight from the lookbook.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -417,7 +539,11 @@ private fun LookbookEditorialTeaser(
 }
 
 @Composable
-private fun AtelierPromiseFooter(modifier: Modifier = Modifier) {
+private fun AtelierPromiseFooter(
+    appName: String,
+    modifier: Modifier = Modifier
+) {
+    val resolvedName = appName.ifBlank { "Zenvy" }
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -437,7 +563,7 @@ private fun AtelierPromiseFooter(modifier: Modifier = Modifier) {
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "The Zenvy Promise",
+                    text = "The $resolvedName Promise",
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurface
                 )

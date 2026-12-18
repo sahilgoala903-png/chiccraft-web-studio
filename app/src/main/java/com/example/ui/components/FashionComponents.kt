@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -10,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +29,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.outlined.Image
@@ -47,8 +49,13 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,26 +68,37 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.model.ColorSwatch
-import com.example.data.model.FashionCategory
 import com.example.data.model.FashionProduct
 import com.example.data.model.FirestoreProduct
+import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.formatInr
+import com.example.data.model.parsePriceInr
 import com.example.util.ImageCompressionUtil
+import kotlinx.coroutines.delay
 
 @Composable
 fun EditorialMasthead(
     bagCount: Int,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
-    isAdminLoggedIn: Boolean = false,
-    onAdminClick: () -> Unit = {},
+    onLogoSecretAdminTrigger: () -> Unit = {},
+    appName: String = "ZENVY",
+    brandSubtitle: String = "LADIES FASHION · BOUTIQUE",
+    logoImageBase64: String = "",
     modifier: Modifier = Modifier
 ) {
+    var logoTapCount by remember { mutableIntStateOf(0) }
+    var lastLogoTapMs by remember { mutableLongStateOf(0L) }
+    val logoInteractionSource = remember { MutableInteractionSource() }
+    val resolvedName = appName.ifBlank { stringResource(R.string.brand_wordmark) }
+    val resolvedSubtitle = brandSubtitle.ifBlank { stringResource(R.string.brand_subtitle) }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -93,91 +111,93 @@ fun EditorialMasthead(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(
-                    onClick = onSearchClick,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("masthead_search_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = "Search catalog",
-                        tint = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = stringResource(R.string.brand_wordmark),
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        letterSpacing = 3.sp,
-                        fontWeight = FontWeight.SemiBold
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = stringResource(R.string.brand_subtitle),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            IconButton(
+                onClick = onSearchClick,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("masthead_search_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = "Search catalog",
+                    tint = MaterialTheme.colorScheme.onSurface
                 )
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Surface(
-                    shape = CircleShape,
-                    color = if (isAdminLoggedIn) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.surfaceContainerLowest
-                    },
-                    border = BorderStroke(
-                        width = 1.dp,
-                        color = if (isAdminLoggedIn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
-                    ),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .clip(CircleShape)
-                        .clickable { onAdminClick() }
-                        .testTag("masthead_admin_button")
-                ) {
-                    Text(
-                        text = "Admin",
-                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.4.sp),
-                        color = if (isAdminLoggedIn) {
-                            MaterialTheme.colorScheme.onPrimary
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .minimumInteractiveComponentSize()
+                    .clickable(
+                        interactionSource = logoInteractionSource,
+                        indication = null
+                    ) {
+                        val now = SystemClock.elapsedRealtime()
+                        val nextCount = if (now - lastLogoTapMs <= 2000L) logoTapCount + 1 else 1
+                        lastLogoTapMs = now
+                        if (nextCount >= 7) {
+                            logoTapCount = 0
+                            lastLogoTapMs = 0L
+                            onLogoSecretAdminTrigger()
                         } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                            logoTapCount = nextCount
+                        }
+                    }
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+                    .testTag("masthead_logo_secret_trigger"),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                ZenvyPandaLogoMark(
+                    logoImageBase64 = logoImageBase64,
+                    contentDescription = "$resolvedName panda logo",
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(horizontalAlignment = Alignment.Start) {
+                    Text(
+                        text = resolvedName,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            letterSpacing = 2.5.sp,
+                            fontWeight = FontWeight.SemiBold
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = resolvedSubtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+            }
 
-                IconButton(
-                    onClick = onBagClick,
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("masthead_bag_button")
-                ) {
-                    BadgedBox(
-                        badge = {
-                            if (bagCount > 0) {
-                                Badge(
-                                    containerColor = MaterialTheme.colorScheme.primary,
-                                    contentColor = MaterialTheme.colorScheme.onPrimary
-                                ) {
-                                    Text(text = bagCount.toString())
-                                }
+            IconButton(
+                onClick = onBagClick,
+                modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .testTag("masthead_bag_button")
+            ) {
+                BadgedBox(
+                    badge = {
+                        if (bagCount > 0) {
+                            Badge(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ) {
+                                Text(text = bagCount.toString())
                             }
                         }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.ShoppingBag,
-                            contentDescription = "Open shopping bag",
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
                     }
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.ShoppingBag,
+                        contentDescription = "Open shopping bag",
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
         }
@@ -186,31 +206,49 @@ fun EditorialMasthead(
 }
 
 @Composable
-fun ComplimentaryShippingTicker(modifier: Modifier = Modifier) {
-    Box(
+fun ComplimentaryShippingTicker(
+    enabled: Boolean = true,
+    announcementText: String = stringResource(R.string.free_shipping_banner),
+    modifier: Modifier = Modifier
+) {
+    if (!enabled || announcementText.isBlank()) return
+
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.primary)
-            .padding(horizontal = 16.dp, vertical = 7.dp),
-        contentAlignment = Alignment.Center
+            .testTag("announcement_bar")
     ) {
-        Text(
-            text = stringResource(R.string.free_shipping_banner),
-            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.5.sp),
-            color = MaterialTheme.colorScheme.onPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(horizontal = 16.dp, vertical = 9.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = announcementText,
+                style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.6.sp),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), thickness = 0.75.dp)
     }
 }
 
 @Composable
 fun CategoryFilterRow(
-    selectedCategory: FashionCategory,
-    onCategorySelected: (FashionCategory) -> Unit,
+    categories: List<StoreCategoryConfig>,
+    selectedCategoryName: String,
+    onCategoryNameSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
     contentPadding: PaddingValues = PaddingValues(horizontal = 20.dp)
 ) {
+    val allEntries = remember(categories) {
+        listOf(StoreCategoryConfig(id = "all", name = "All")) + categories
+    }
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -218,8 +256,8 @@ fun CategoryFilterRow(
             .padding(contentPadding),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        FashionCategory.entries.forEach { category ->
-            val selected = category == selectedCategory
+        allEntries.forEach { category ->
+            val selected = category.name.equals(selectedCategoryName, ignoreCase = true)
             val bgColor by animateColorAsState(
                 targetValue = if (selected) {
                     MaterialTheme.colorScheme.primary
@@ -236,6 +274,13 @@ fun CategoryFilterRow(
                 },
                 label = "chip_text"
             )
+            val thumbBitmap = remember(category.imageBase64) {
+                if (category.imageBase64.isNotBlank()) {
+                    ImageCompressionUtil.decodeBase64DataUrl(category.imageBase64)?.asImageBitmap()
+                } else {
+                    null
+                }
+            }
 
             Surface(
                 shape = CircleShape,
@@ -248,15 +293,30 @@ fun CategoryFilterRow(
                     .height(40.dp)
                     .minimumInteractiveComponentSize()
                     .clip(CircleShape)
-                    .clickable { onCategorySelected(category) }
-                    .testTag("category_chip_${category.name.lowercase()}")
+                    .clickable { onCategoryNameSelected(category.name) }
+                    .testTag("category_chip_${category.name.lowercase().replace(" ", "_")}")
             ) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier.padding(horizontal = 18.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                    modifier = Modifier.padding(
+                        start = if (thumbBitmap != null) 8.dp else 18.dp,
+                        end = 18.dp
+                    )
                 ) {
+                    if (thumbBitmap != null) {
+                        Image(
+                            bitmap = thumbBitmap,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
                     Text(
-                        text = category.label,
+                        text = category.name,
                         style = MaterialTheme.typography.labelLarge.copy(letterSpacing = 0.3.sp),
                         color = textColor
                     )
@@ -270,141 +330,218 @@ fun CategoryFilterRow(
 fun LiveFirestoreProductCard(
     product: FirestoreProduct,
     isAdminLoggedIn: Boolean,
-    onOrderWhatsAppClick: () -> Unit,
+    onProductClick: () -> Unit,
+    onAddToCartClick: () -> Unit,
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val imageBitmap = remember(product.image) {
         ImageCompressionUtil.decodeBase64DataUrl(product.image)?.asImageBitmap()
     }
+    var justAdded by remember(product.id) { mutableStateOf(false) }
 
-    Column(
+    val parsedPrice = remember(product.price) { parsePriceInr(product.price) }
+    val parsedOldPrice = remember(product.oldPrice, parsedPrice) {
+        parsePriceInr(product.oldPrice).takeIf { it > parsedPrice }
+    }
+    val sizeLabel = remember(product.sizes, product.size) {
+        when {
+            product.sizes.isNotEmpty() -> product.sizes.joinToString(", ")
+            product.size.isNotBlank() -> product.size
+            else -> "M, L, XL"
+        }
+    }
+
+    LaunchedEffect(justAdded) {
+        if (justAdded) {
+            delay(1400)
+            justAdded = false
+        }
+    }
+
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
+            .clickable { onProductClick() }
             .testTag("firestore_product_card_${product.id}")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(3f / 4f)
-                .clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            if (imageBitmap != null) {
-                Image(
-                    bitmap = imageBitmap,
-                    contentDescription = product.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Box(
-                    modifier = Modifier.fillMaxSize(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Image,
+        Column(modifier = Modifier.padding(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(3f / 4f)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surface)
+            ) {
+                if (imageBitmap != null) {
+                    Image(
+                        bitmap = imageBitmap,
                         contentDescription = product.name,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(36.dp)
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier.fillMaxSize(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Image,
+                            contentDescription = product.name,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    color = if (product.inStock) {
+                        MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+                    } else {
+                        MaterialTheme.colorScheme.errorContainer
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = if (product.inStock) "NEW ARRIVAL" else "OUT OF STOCK",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (product.inStock) {
+                            MaterialTheme.colorScheme.onSurface
+                        } else {
+                            MaterialTheme.colorScheme.onErrorContainer
+                        },
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                     )
                 }
             }
 
-            Surface(
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .padding(10.dp)
+            Spacer(modifier = Modifier.height(10.dp))
+
+            if (product.category.isNotBlank()) {
+                Text(
+                    text = product.category.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+            }
+
+            Text(
+                text = product.name,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "NEW ARRIVAL",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    text = "Sizes $sizeLabel",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+                Spacer(modifier = Modifier.width(6.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (parsedOldPrice != null) {
+                        Text(
+                            text = formatInr(parsedOldPrice),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                textDecoration = TextDecoration.LineThrough
+                            ),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = if (parsedPrice > 0) formatInr(parsedPrice) else "Rs ${product.price}",
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        Text(
-            text = product.name,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        Spacer(modifier = Modifier.height(3.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = if (product.size.isNotBlank()) "Size ${product.size}" else "Free Size",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Rs ${product.price}",
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.primary
-            )
-        }
-
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Button(
-            onClick = onOrderWhatsAppClick,
-            shape = RoundedCornerShape(50),
-            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("whatsapp_order_${product.id}")
-        ) {
-            Icon(
-                imageVector = Icons.Outlined.Chat,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "Order on WhatsApp",
-                style = MaterialTheme.typography.labelMedium
-            )
-        }
-
-        if (isAdminLoggedIn) {
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedButton(
-                onClick = onDeleteClick,
+            Button(
+                onClick = {
+                    if (product.inStock) {
+                        onAddToCartClick()
+                        justAdded = true
+                    }
+                },
+                enabled = product.inStock,
                 shape = RoundedCornerShape(50),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (justAdded) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("admin_delete_${product.id}")
+                    .testTag("add_to_cart_${product.id}")
             ) {
                 Icon(
-                    imageVector = Icons.Outlined.DeleteOutline,
+                    imageVector = if (justAdded) Icons.Filled.Check else Icons.Outlined.ShoppingBag,
                     contentDescription = null,
                     modifier = Modifier.size(16.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "Delete",
+                    text = when {
+                        !product.inStock -> "Out of Stock"
+                        justAdded -> "Added to Cart"
+                        else -> "Add to Cart"
+                    },
                     style = MaterialTheme.typography.labelMedium
                 )
+            }
+
+            if (isAdminLoggedIn) {
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onDeleteClick,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_delete_${product.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Delete",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
             }
         }
     }
@@ -416,142 +553,215 @@ fun EditorialProductCard(
     isWishlisted: Boolean,
     onProductClick: () -> Unit,
     onWishlistToggle: () -> Unit,
+    onAddToCartClick: () -> Unit,
+    isAdminLoggedIn: Boolean = false,
+    onDeleteClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    var justAdded by remember(product.id) { mutableStateOf(false) }
+
+    LaunchedEffect(justAdded) {
+        if (justAdded) {
+            delay(1400)
+            justAdded = false
+        }
+    }
+
     val heartScale by animateFloatAsState(
         targetValue = if (isWishlisted) 1.15f else 1.0f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
         label = "heart_scale"
     )
 
-    Column(
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
             .clickable { onProductClick() }
             .testTag("product_card_${product.id}")
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(3f / 4f)
-                .clip(MaterialTheme.shapes.medium)
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-        ) {
-            Image(
-                painter = painterResource(id = product.imageRes),
-                contentDescription = product.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Subtle bottom gradient for editorial depth
+        Column(modifier = Modifier.padding(10.dp)) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.20f))
-                        )
-                    )
-            )
-
-            if (product.badge != null) {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = product.badge.uppercase(),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            IconButton(
-                onClick = onWishlistToggle,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .minimumInteractiveComponentSize()
-                    .testTag("wishlist_toggle_${product.id}")
+                    .aspectRatio(3f / 4f)
+                    .clip(MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surface)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                    modifier = Modifier.size(34.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
-                            contentDescription = if (isWishlisted) "Remove from saved" else "Save piece",
-                            tint = if (isWishlisted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .size(18.dp)
-                                .scale(heartScale)
+                Image(
+                    painter = painterResource(id = product.imageRes),
+                    contentDescription = product.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.16f))
+                            )
+                        )
+                )
+
+                if (product.badge != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                    ) {
+                        Text(
+                            text = product.badge.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                         )
                     }
                 }
-            }
-        }
 
-        Spacer(modifier = Modifier.height(10.dp))
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = product.category.label.uppercase(),
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.secondary
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                product.swatches.take(3).forEach { swatch ->
-                    SwatchDot(swatch = swatch, size = 10.dp)
+                IconButton(
+                    onClick = onWishlistToggle,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(2.dp)
+                        .minimumInteractiveComponentSize()
+                        .testTag("wishlist_toggle_${product.id}")
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.90f),
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                contentDescription = if (isWishlisted) "Remove from saved" else "Save piece",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .scale(heartScale)
+                            )
+                        }
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(3.dp))
+            Spacer(modifier = Modifier.height(10.dp))
 
-        Text(
-            text = product.title,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = product.category.label.uppercase(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.secondary
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                    product.swatches.take(3).forEach { swatch ->
+                        SwatchDot(swatch = swatch, size = 10.dp)
+                    }
+                }
+            }
 
-        Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(4.dp))
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
             Text(
-                text = product.subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
+                text = product.title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = formatInr(product.priceInr),
-                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                color = MaterialTheme.colorScheme.onBackground
-            )
+
+            Spacer(modifier = Modifier.height(3.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = product.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = formatInr(product.priceInr),
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onBackground
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Button(
+                onClick = {
+                    onAddToCartClick()
+                    justAdded = true
+                },
+                shape = RoundedCornerShape(50),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = if (justAdded) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    }
+                ),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("add_to_cart_${product.id}")
+            ) {
+                Icon(
+                    imageVector = if (justAdded) Icons.Filled.Check else Icons.Outlined.ShoppingBag,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = if (justAdded) "Added to Cart" else "Add to Cart",
+                    style = MaterialTheme.typography.labelMedium
+                )
+            }
+
+            if (isAdminLoggedIn && onDeleteClick != null) {
+                Spacer(modifier = Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = onDeleteClick,
+                    shape = RoundedCornerShape(50),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("admin_delete_sample_${product.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Delete",
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
         }
     }
 }
