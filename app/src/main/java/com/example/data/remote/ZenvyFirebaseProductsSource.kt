@@ -1,23 +1,32 @@
 package com.example.data.remote
 
 import android.content.Context
+import android.util.Log
 import com.example.data.model.FirestoreOrder
 import com.example.data.model.FirestoreOrderItem
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.defaultStoreCategories
+import com.google.android.gms.tasks.Task
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.FirebaseFirestoreSettings
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.PersistentCacheSettings
 import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -37,7 +46,19 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 .build(),
             appName
         )
-        FirebaseFirestore.getInstance(app)
+        FirebaseFirestore.getInstance(app).apply {
+            try {
+                firestoreSettings = FirebaseFirestoreSettings.Builder()
+                    .setLocalCacheSettings(
+                        PersistentCacheSettings.newBuilder()
+                            .setSizeBytes(FirebaseFirestoreSettings.CACHE_SIZE_UNLIMITED)
+                            .build()
+                    )
+                    .build()
+            } catch (_: IllegalStateException) {
+                // Already configured on prior instance
+            }
+        }
     }
 
     private fun parseNumericString(raw: Any?): String = when (raw) {
@@ -51,12 +72,18 @@ class ZenvyFirebaseProductsSource(context: Context) {
 
     fun observeProducts(): Flow<List<FirestoreProduct>> = callbackFlow {
         val registration = firestore.collection("products")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
+                    Log.e(TAG, "products onSnapshot error: ${error.code} - ${error.message}", error)
+                    close(error)
                     return@addSnapshotListener
                 }
-                val items = snapshot?.documents?.mapNotNull { doc ->
+                val sortedDocs = snapshot?.documents.orEmpty().sortedByDescending { doc ->
+                    doc.getTimestamp("createdAt")?.toDate()?.time
+                        ?: doc.getTimestamp("updatedAt")?.toDate()?.time
+                        ?: Long.MAX_VALUE
+                }
+                val items = sortedDocs.mapNotNull { doc ->
                     val name = doc.getString("name")?.trim().orEmpty()
                     val price = parseNumericString(doc.get("price"))
                     val oldPrice = parseNumericString(doc.get("oldPrice"))
@@ -92,17 +119,27 @@ class ZenvyFirebaseProductsSource(context: Context) {
                             image = image
                         )
                     }
-                }.orEmpty()
+                }
                 trySend(items)
             }
         awaitClose { registration.remove() }
+    }.retryWhen { cause, _ ->
+        if (cause is CancellationException) {
+            false
+        } else {
+            Log.w(TAG, "Reconnecting products onSnapshot listener after error: ${cause.message}")
+            delay(3_000L)
+            true
+        }
     }
 
     fun observeStoreConfig(): Flow<StoreAppConfig> = callbackFlow {
         val registration = firestore.collection("store_config")
             .document("app_settings")
-            .addSnapshotListener { doc, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { doc, error ->
                 if (error != null) {
+                    Log.e(TAG, "store_config onSnapshot error: ${error.code} - ${error.message}", error)
+                    close(error)
                     return@addSnapshotListener
                 }
                 if (doc == null || !doc.exists()) {
@@ -132,6 +169,9 @@ class ZenvyFirebaseProductsSource(context: Context) {
                     ?.toSet()
                     ?: emptySet()
 
+                val deliveryCharge = (doc.get("deliveryChargeInr") as? Number)?.toInt()
+                    ?: defaults.deliveryChargeInr
+
                 val config = StoreAppConfig(
                     appName = doc.getString("appName")?.takeIf { it.isNotBlank() } ?: defaults.appName,
                     brandSubtitle = doc.getString("brandSubtitle") ?: defaults.brandSubtitle,
@@ -145,43 +185,59 @@ class ZenvyFirebaseProductsSource(context: Context) {
                     welcomeText = doc.getString("welcomeText")?.takeIf { it.isNotBlank() } ?: defaults.welcomeText,
                     welcomePandaImageBase64 = doc.getString("welcomePandaImageBase64").orEmpty(),
                     deliveryIsFree = doc.getBoolean("deliveryIsFree") ?: defaults.deliveryIsFree,
-                    deliveryChargeInr = doc.getLong("deliveryChargeInr")?.toInt() ?: defaults.deliveryChargeInr,
+                    deliveryChargeInr = deliveryCharge,
                     deliveryDaysText = doc.getString("deliveryDaysText")?.takeIf { it.isNotBlank() } ?: defaults.deliveryDaysText,
                     announcementEnabled = doc.getBoolean("announcementEnabled") ?: defaults.announcementEnabled,
-                    announcementText = doc.getString("announcementText")?.takeIf { it.isNotBlank() } ?: defaults.announcementText,
+                    announcementText = doc.getString("announcementText") ?: defaults.announcementText,
                     categories = parsedCategories,
                     hiddenSampleIds = hiddenIds
                 )
                 trySend(config)
             }
         awaitClose { registration.remove() }
+    }.retryWhen { cause, _ ->
+        if (cause is CancellationException) {
+            false
+        } else {
+            Log.w(TAG, "Reconnecting store_config onSnapshot listener after error: ${cause.message}")
+            delay(3_000L)
+            true
+        }
     }
 
     suspend fun saveStoreConfigFields(fields: Map<String, Any>): Result<Unit> {
         return try {
             val payload = HashMap(fields)
             payload["updatedAt"] = FieldValue.serverTimestamp()
-            awaitTask(
+            awaitServerTask(
                 firestore.collection("store_config")
                     .document("app_settings")
                     .set(payload, SetOptions.merge())
             )
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase save timed out. Please check your internet connection and try again.", tce))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(Exception(formatFirebaseError(e, "Failed to save settings in Firebase"), e))
         }
     }
 
     fun observeOrders(): Flow<List<FirestoreOrder>> = callbackFlow {
         val registration = firestore.collection("orders")
-            .orderBy("createdAt", Query.Direction.DESCENDING)
-            .addSnapshotListener { snapshot, error ->
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
                 if (error != null) {
+                    Log.e(TAG, "orders onSnapshot error: ${error.code} - ${error.message}", error)
+                    close(error)
                     return@addSnapshotListener
                 }
-                val orders = snapshot?.documents?.mapNotNull { doc ->
+                val sortedDocs = snapshot?.documents.orEmpty().sortedByDescending { doc ->
+                    doc.getLong("orderedAtMillis")
+                        ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                        ?: Long.MAX_VALUE
+                }
+                val orders = sortedDocs.mapNotNull { doc ->
                     val rawItems = doc.get("items") as? List<*>
                     val parsedItems = rawItems?.mapNotNull { entry ->
                         val map = entry as? Map<*, *> ?: return@mapNotNull null
@@ -226,10 +282,18 @@ class ZenvyFirebaseProductsSource(context: Context) {
                             items = parsedItems
                         )
                     }
-                }.orEmpty()
+                }
                 trySend(orders)
             }
         awaitClose { registration.remove() }
+    }.retryWhen { cause, _ ->
+        if (cause is CancellationException) {
+            false
+        } else {
+            Log.w(TAG, "Reconnecting orders onSnapshot listener after error: ${cause.message}")
+            delay(3_000L)
+            true
+        }
     }
 
     suspend fun placeOrder(
@@ -283,19 +347,23 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 "createdAt" to FieldValue.serverTimestamp(),
                 "items" to serializedItems
             )
-            awaitTask(firestore.collection("orders").add(payload))
+            awaitServerTask(firestore.collection("orders").add(payload))
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase order sync timed out.", tce))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(Exception(formatFirebaseError(e, "Failed to save order in Firebase"), e))
         }
     }
 
     suspend fun markOrderSeen(orderId: String): Result<Unit> {
         return try {
-            awaitTask(firestore.collection("orders").document(orderId).update("seenByAdmin", true))
+            awaitServerTask(firestore.collection("orders").document(orderId).update("seenByAdmin", true))
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(tce)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -310,8 +378,10 @@ class ZenvyFirebaseProductsSource(context: Context) {
             orderIds.forEach { id ->
                 batch.update(firestore.collection("orders").document(id), "seenByAdmin", true)
             }
-            awaitTask(batch.commit())
+            awaitServerTask(batch.commit())
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(tce)
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
@@ -346,14 +416,17 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 "sizes" to effectiveSizes,
                 "inStock" to inStock,
                 "image" to imageDataUrl,
-                "createdAt" to FieldValue.serverTimestamp()
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
-            awaitTask(firestore.collection("products").add(payload))
+            awaitServerTask(firestore.collection("products").add(payload))
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase save timed out. Please check your internet connection and try again.", tce))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(Exception(formatFirebaseError(e, "Failed to save product in Firebase"), e))
         }
     }
 
@@ -387,37 +460,64 @@ class ZenvyFirebaseProductsSource(context: Context) {
                 "image" to imageDataUrl,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
-            awaitTask(
+            awaitServerTask(
                 firestore.collection("products")
                     .document(documentId)
                     .set(payload, SetOptions.merge())
             )
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase update timed out. Please check your internet connection and try again.", tce))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(Exception(formatFirebaseError(e, "Failed to update product in Firebase"), e))
         }
     }
 
     suspend fun deleteProduct(documentId: String): Result<Unit> {
         return try {
-            awaitTask(firestore.collection("products").document(documentId).delete())
+            awaitServerTask(firestore.collection("products").document(documentId).delete())
             Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Firebase delete timed out. Please check your internet connection and try again.", tce))
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Result.failure(e)
+            Result.failure(Exception(formatFirebaseError(e, "Failed to delete product in Firebase"), e))
         }
     }
 
-    private suspend fun <T> awaitTask(task: com.google.android.gms.tasks.Task<T>): T {
-        return suspendCancellableCoroutine { cont ->
-            task.addOnSuccessListener { result ->
-                if (cont.isActive) cont.resume(result)
-            }.addOnFailureListener { exception ->
-                if (cont.isActive) cont.resumeWithException(exception)
+    private suspend fun <T> awaitServerTask(task: Task<T>, timeoutMs: Long = 15_000L): T {
+        return withTimeout(timeoutMs) {
+            suspendCancellableCoroutine { cont ->
+                task.addOnSuccessListener { result ->
+                    if (cont.isActive) cont.resume(result)
+                }.addOnFailureListener { exception ->
+                    if (cont.isActive) cont.resumeWithException(exception)
+                }
             }
         }
+    }
+
+    private fun formatFirebaseError(e: Exception, fallbackPrefix: String): String {
+        return if (e is FirebaseFirestoreException) {
+            when (e.code) {
+                FirebaseFirestoreException.Code.PERMISSION_DENIED ->
+                    "$fallbackPrefix: Firestore permission denied (${e.localizedMessage ?: "check rules"})."
+                FirebaseFirestoreException.Code.UNAVAILABLE ->
+                    "$fallbackPrefix: Network unavailable. Please check internet connection."
+                FirebaseFirestoreException.Code.INVALID_ARGUMENT ->
+                    "$fallbackPrefix: Invalid or oversized data. Try a smaller image."
+                else ->
+                    "$fallbackPrefix (${e.code.name}): ${e.localizedMessage ?: "Unknown error"}"
+            }
+        } else {
+            "$fallbackPrefix: ${e.localizedMessage ?: "Unknown error"}"
+        }
+    }
+
+    companion object {
+        private const val TAG = "ZenvyFirebase"
     }
 }

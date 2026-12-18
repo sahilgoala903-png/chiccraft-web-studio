@@ -3,10 +3,8 @@ package com.example.ui.components
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -41,14 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.util.ImageCompressionUtil
 import kotlinx.coroutines.delay
 
 @Composable
@@ -68,36 +64,15 @@ fun WelcomePopupOverlay(
         visible = true
         delay(1000)
         visible = false
-        delay(220)
+        delay(150)
         onDismiss()
     }
 
-    val backdropAlpha by animateFloatAsState(
-        targetValue = if (visible) 0.42f else 0f,
-        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
-        label = "welcome_backdrop_alpha"
-    )
-    val cardAlpha by animateFloatAsState(
+    val popProgress by animateFloatAsState(
         targetValue = if (visible) 1f else 0f,
-        animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
-        label = "welcome_card_alpha"
+        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        label = "welcome_pop_progress"
     )
-    val cardScale by animateFloatAsState(
-        targetValue = if (visible) 1f else 0.85f,
-        animationSpec = spring(
-            dampingRatio = 0.72f,
-            stiffness = 380f
-        ),
-        label = "welcome_card_scale"
-    )
-
-    val customPandaBitmap = remember(pandaImageBase64) {
-        if (pandaImageBase64.isNotBlank()) {
-            ImageCompressionUtil.decodeBase64DataUrl(pandaImageBase64)?.asImageBitmap()
-        } else {
-            null
-        }
-    }
 
     BackHandler {
         onDismiss()
@@ -106,7 +81,7 @@ fun WelcomePopupOverlay(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = backdropAlpha))
+            .background(Color.Black.copy(alpha = 0.26f * popProgress))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -118,14 +93,15 @@ fun WelcomePopupOverlay(
             shape = RoundedCornerShape(24.dp),
             color = Color.White,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            shadowElevation = 12.dp,
+            shadowElevation = 2.dp,
             modifier = Modifier
                 .fillMaxWidth()
                 .widthIn(max = 360.dp)
                 .graphicsLayer {
-                    scaleX = cardScale
-                    scaleY = cardScale
-                    alpha = cardAlpha
+                    val scale = 0.92f + (0.08f * popProgress)
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = popProgress
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
@@ -159,6 +135,7 @@ fun WelcomePopupOverlay(
                     ZenvyPandaLogoMark(
                         logoImageBase64 = logoImageBase64,
                         contentDescription = "$appName logo",
+                        maxWidthPx = 220,
                         modifier = Modifier.size(86.dp)
                     )
 
@@ -184,11 +161,13 @@ fun WelcomePopupOverlay(
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    if (customPandaBitmap != null) {
-                        Image(
-                            bitmap = customPandaBitmap,
+                    if (pandaImageBase64.isNotBlank()) {
+                        FastCachedBase64Image(
+                            dataUrl = pandaImageBase64,
                             contentDescription = "Welcome panda",
+                            maxWidthPx = 240,
                             contentScale = ContentScale.Fit,
+                            placeholderColor = Color.Transparent,
                             modifier = Modifier
                                 .size(86.dp)
                                 .clip(RoundedCornerShape(14.dp))

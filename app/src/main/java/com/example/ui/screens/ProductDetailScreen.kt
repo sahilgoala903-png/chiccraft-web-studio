@@ -64,10 +64,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -75,7 +73,8 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ProductDetailModel
 import com.example.data.model.formatInr
-import com.example.util.ImageCompressionUtil
+import com.example.ui.components.FastCachedBase64Image
+import com.example.ui.components.FastCachedDrawableImage
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -100,10 +99,6 @@ fun ProductDetailScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
-    val decodedBitmap = remember(product.imageBase64) {
-        product.imageBase64?.let { ImageCompressionUtil.decodeBase64DataUrl(it)?.asImageBitmap() }
-    }
-
     LaunchedEffect(justAdded) {
         if (justAdded) {
             delay(1800)
@@ -117,7 +112,7 @@ fun ProductDetailScreen(
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
-                shadowElevation = 8.dp,
+                shadowElevation = 2.dp,
                 border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Column(
@@ -246,21 +241,31 @@ fun ProductDetailScreen(
             ) {
                 when {
                     product.imageRes != null -> {
-                        Image(
-                            painter = painterResource(id = product.imageRes),
+                        FastCachedDrawableImage(
+                            drawableResId = product.imageRes,
                             contentDescription = product.title,
+                            maxWidthPx = 420,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopCenter,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    decodedBitmap != null -> {
-                        Image(
-                            bitmap = decodedBitmap,
+                    !product.imageBase64.isNullOrBlank() -> {
+                        FastCachedBase64Image(
+                            dataUrl = product.imageBase64,
                             contentDescription = product.title,
+                            maxWidthPx = 420,
                             contentScale = ContentScale.Crop,
                             alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = product.title,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(64.dp)
+                                )
+                            }
                         )
                     }
                     else -> {

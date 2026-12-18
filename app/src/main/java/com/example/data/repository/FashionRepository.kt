@@ -14,19 +14,29 @@ import com.example.data.model.FashionProduct
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
 import com.example.data.model.StoreAppConfig
+import com.example.data.model.StoreCategoryConfig
+import com.example.data.model.defaultStoreCategories
 import com.example.data.model.parsePriceInr
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
 
 class FashionRepository(
     context: Context,
     private val dao: FashionDao
 ) {
-    private val prefs = context.applicationContext
+    private val appContext = context.applicationContext
+    private val prefs = appContext
         .getSharedPreferences("zenvy_admin_prefs", Context.MODE_PRIVATE)
+    private val productsCacheFile = File(appContext.filesDir, "zenvy_cached_products.json")
+    private val configCacheFile = File(appContext.filesDir, "zenvy_cached_config.json")
 
     private val _deletedSampleIds = MutableStateFlow(
         prefs.getStringSet(KEY_DELETED_SAMPLE_IDS, emptySet())?.toSet() ?: emptySet()
@@ -146,6 +156,160 @@ class FashionRepository(
 
     fun readCachedWelcomeEnabled(): Boolean =
         prefs.getBoolean(KEY_CACHED_WELCOME_ENABLED, true)
+
+    suspend fun saveCachedProducts(products: List<FirestoreProduct>) = withContext(Dispatchers.IO) {
+        try {
+            val arr = JSONArray()
+            products.forEach { p ->
+                val obj = JSONObject().apply {
+                    put("id", p.id)
+                    put("name", p.name)
+                    put("price", p.price)
+                    put("oldPrice", p.oldPrice)
+                    put("size", p.size)
+                    put("sizes", JSONArray(p.sizes))
+                    put("category", p.category)
+                    put("description", p.description)
+                    put("inStock", p.inStock)
+                    put("image", p.image)
+                }
+                arr.put(obj)
+            }
+            productsCacheFile.writeText(arr.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun loadCachedProducts(): List<FirestoreProduct> = withContext(Dispatchers.IO) {
+        try {
+            if (!productsCacheFile.exists()) return@withContext emptyList()
+            val text = productsCacheFile.readText()
+            if (text.isBlank()) return@withContext emptyList()
+            val arr = JSONArray(text)
+            val result = ArrayList<FirestoreProduct>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val sizesArr = obj.optJSONArray("sizes")
+                val sizes = if (sizesArr != null && sizesArr.length() > 0) {
+                    (0 until sizesArr.length()).mapNotNull { idx ->
+                        sizesArr.optString(idx).takeIf { it.isNotBlank() }
+                    }
+                } else {
+                    listOf("M", "L", "XL")
+                }
+                result.add(
+                    FirestoreProduct(
+                        id = obj.optString("id"),
+                        name = obj.optString("name"),
+                        price = obj.optString("price"),
+                        oldPrice = obj.optString("oldPrice"),
+                        size = obj.optString("size"),
+                        sizes = sizes,
+                        category = obj.optString("category", "Dresses"),
+                        description = obj.optString("description"),
+                        inStock = obj.optBoolean("inStock", true),
+                        image = obj.optString("image")
+                    )
+                )
+            }
+            result
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    suspend fun saveCachedStoreConfig(config: StoreAppConfig) = withContext(Dispatchers.IO) {
+        try {
+            val catArr = JSONArray()
+            config.categories.forEach { cat ->
+                catArr.put(
+                    JSONObject().apply {
+                        put("id", cat.id)
+                        put("name", cat.name)
+                        put("imageBase64", cat.imageBase64)
+                    }
+                )
+            }
+            val obj = JSONObject().apply {
+                put("appName", config.appName)
+                put("brandSubtitle", config.brandSubtitle)
+                put("logoImageBase64", config.logoImageBase64)
+                put("bannerImageBase64", config.bannerImageBase64)
+                put("bannerHeading", config.bannerHeading)
+                put("bannerSubtext", config.bannerSubtext)
+                put("bannerButtonText", config.bannerButtonText)
+                put("welcomeEnabled", config.welcomeEnabled)
+                put("welcomeHeading", config.welcomeHeading)
+                put("welcomeText", config.welcomeText)
+                put("welcomePandaImageBase64", config.welcomePandaImageBase64)
+                put("deliveryIsFree", config.deliveryIsFree)
+                put("deliveryChargeInr", config.deliveryChargeInr)
+                put("deliveryDaysText", config.deliveryDaysText)
+                put("announcementEnabled", config.announcementEnabled)
+                put("announcementText", config.announcementText)
+                put("categories", catArr)
+                put("hiddenSampleIds", JSONArray(config.hiddenSampleIds.toList()))
+            }
+            configCacheFile.writeText(obj.toString())
+        } catch (_: Exception) {
+        }
+    }
+
+    suspend fun loadCachedStoreConfig(): StoreAppConfig? = withContext(Dispatchers.IO) {
+        try {
+            if (!configCacheFile.exists()) return@withContext null
+            val text = configCacheFile.readText()
+            if (text.isBlank()) return@withContext null
+            val obj = JSONObject(text)
+            val defaults = StoreAppConfig()
+            val catArr = obj.optJSONArray("categories")
+            val cats = if (catArr != null) {
+                (0 until catArr.length()).mapNotNull { i ->
+                    val c = catArr.optJSONObject(i) ?: return@mapNotNull null
+                    val name = c.optString("name").trim()
+                    if (name.isBlank()) return@mapNotNull null
+                    StoreCategoryConfig(
+                        id = c.optString("id").ifBlank { name.lowercase().replace(Regex("[^a-z0-9]+"), "_") },
+                        name = name,
+                        imageBase64 = c.optString("imageBase64")
+                    )
+                }
+            } else {
+                defaultStoreCategories()
+            }
+            val hiddenArr = obj.optJSONArray("hiddenSampleIds")
+            val hidden = if (hiddenArr != null) {
+                (0 until hiddenArr.length()).mapNotNull { idx ->
+                    hiddenArr.optString(idx).takeIf { it.isNotBlank() }
+                }.toSet()
+            } else {
+                emptySet()
+            }
+
+            StoreAppConfig(
+                appName = obj.optString("appName").ifBlank { defaults.appName },
+                brandSubtitle = obj.optString("brandSubtitle", defaults.brandSubtitle),
+                logoImageBase64 = obj.optString("logoImageBase64"),
+                bannerImageBase64 = obj.optString("bannerImageBase64"),
+                bannerHeading = obj.optString("bannerHeading").ifBlank { defaults.bannerHeading },
+                bannerSubtext = obj.optString("bannerSubtext"),
+                bannerButtonText = obj.optString("bannerButtonText").ifBlank { defaults.bannerButtonText },
+                welcomeEnabled = obj.optBoolean("welcomeEnabled", defaults.welcomeEnabled),
+                welcomeHeading = obj.optString("welcomeHeading").ifBlank { defaults.welcomeHeading },
+                welcomeText = obj.optString("welcomeText").ifBlank { defaults.welcomeText },
+                welcomePandaImageBase64 = obj.optString("welcomePandaImageBase64"),
+                deliveryIsFree = obj.optBoolean("deliveryIsFree", defaults.deliveryIsFree),
+                deliveryChargeInr = obj.optInt("deliveryChargeInr", defaults.deliveryChargeInr),
+                deliveryDaysText = obj.optString("deliveryDaysText").ifBlank { defaults.deliveryDaysText },
+                announcementEnabled = obj.optBoolean("announcementEnabled", defaults.announcementEnabled),
+                announcementText = obj.optString("announcementText").ifBlank { defaults.announcementText },
+                categories = cats,
+                hiddenSampleIds = hidden
+            )
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     suspend fun toggleWishlist(productId: String, currentlySaved: Boolean) {
         if (currentlySaved) {

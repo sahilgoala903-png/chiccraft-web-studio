@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,10 +32,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -48,8 +45,9 @@ import com.example.data.model.CustomerOrderItem
 import com.example.data.model.formatInr
 import com.example.ui.components.CutePandaAnimation
 import com.example.ui.components.EditorialMasthead
+import com.example.ui.components.FastCachedBase64Image
+import com.example.ui.components.FastCachedDrawableImage
 import com.example.ui.viewmodel.StorefrontUiState
-import com.example.util.ImageCompressionUtil
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -256,10 +254,6 @@ private fun OrderLineItemRow(
     item: CustomerOrderItem,
     onClick: () -> Unit
 ) {
-    val decodedBitmap = remember(item.imageBase64) {
-        item.imageBase64?.let { ImageCompressionUtil.decodeBase64DataUrl(it)?.asImageBitmap() }
-    }
-
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -278,21 +272,31 @@ private fun OrderLineItemRow(
         ) {
             when {
                 item.imageRes != null -> {
-                    Image(
-                        painter = painterResource(id = item.imageRes),
+                    FastCachedDrawableImage(
+                        drawableResId = item.imageRes,
                         contentDescription = item.title,
+                        maxWidthPx = 180,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
-                decodedBitmap != null -> {
-                    Image(
-                        bitmap = decodedBitmap,
+                !item.imageBase64.isNullOrBlank() -> {
+                    FastCachedBase64Image(
+                        dataUrl = item.imageBase64,
                         contentDescription = item.title,
+                        maxWidthPx = 180,
                         contentScale = ContentScale.Crop,
                         alignment = Alignment.TopCenter,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        fallbackContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = item.title,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
                     )
                 }
                 else -> {

@@ -429,9 +429,6 @@ fun AdminProductsEditorSection(
             )
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 firestoreProducts.forEach { prod ->
-                    val bmp = remember(prod.image) {
-                        ImageCompressionUtil.decodeBase64DataUrl(prod.image)?.asImageBitmap()
-                    }
                     Surface(
                         shape = MaterialTheme.shapes.small,
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -450,10 +447,11 @@ fun AdminProductsEditorSection(
                                     .clip(MaterialTheme.shapes.extraSmall)
                                     .background(MaterialTheme.colorScheme.surface)
                             ) {
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp,
+                                if (prod.image.isNotBlank()) {
+                                    FastCachedBase64Image(
+                                        dataUrl = prod.image,
                                         contentDescription = prod.name,
+                                        maxWidthPx = 140,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
@@ -545,9 +543,10 @@ fun AdminProductsEditorSection(
                                 .padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Image(
-                                painter = painterResource(id = sample.imageRes),
+                            FastCachedDrawableImage(
+                                drawableResId = sample.imageRes,
                                 contentDescription = sample.title,
+                                maxWidthPx = 140,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
                                     .size(46.dp)
@@ -619,6 +618,10 @@ fun AdminBannerEditorSection(
     var heading by remember(config.bannerHeading) { mutableStateOf(config.bannerHeading) }
     var subtext by remember(config.bannerSubtext) { mutableStateOf(config.bannerSubtext) }
     var buttonText by remember(config.bannerButtonText) { mutableStateOf(config.bannerButtonText) }
+
+    LaunchedEffect(config.bannerImageBase64) {
+        bannerUri = null
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) bannerUri = uri
@@ -699,6 +702,10 @@ fun AdminBrandEditorSection(
     var logoUri by remember { mutableStateOf<Uri?>(null) }
     var appName by remember(config.appName) { mutableStateOf(config.appName) }
 
+    LaunchedEffect(config.logoImageBase64) {
+        logoUri = null
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) logoUri = uri
     }
@@ -769,6 +776,10 @@ fun AdminWelcomeEditorSection(
     var enabled by remember(config.welcomeEnabled) { mutableStateOf(config.welcomeEnabled) }
     var heading by remember(config.welcomeHeading) { mutableStateOf(config.welcomeHeading) }
     var text by remember(config.welcomeText) { mutableStateOf(config.welcomeText) }
+
+    LaunchedEffect(config.welcomePandaImageBase64) {
+        pandaUri = null
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) pandaUri = uri
@@ -959,9 +970,6 @@ fun AdminCategoriesEditorSection(
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             categories.forEach { cat ->
-                val bmp = remember(cat.imageBase64) {
-                    if (cat.imageBase64.isNotBlank()) ImageCompressionUtil.decodeBase64DataUrl(cat.imageBase64)?.asImageBitmap() else null
-                }
                 Surface(
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -976,8 +984,17 @@ fun AdminCategoriesEditorSection(
                             modifier = Modifier.size(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surface),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (bmp != null) {
-                                Image(bitmap = bmp, contentDescription = cat.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            if (cat.imageBase64.isNotBlank()) {
+                                FastCachedBase64Image(
+                                    dataUrl = cat.imageBase64,
+                                    contentDescription = cat.name,
+                                    maxWidthPx = 120,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                    fallbackContent = {
+                                        Icon(Icons.Outlined.Category, contentDescription = cat.name, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
+                                    }
+                                )
                             } else {
                                 Icon(Icons.Outlined.Category, contentDescription = cat.name, tint = MaterialTheme.colorScheme.secondary, modifier = Modifier.size(18.dp))
                             }

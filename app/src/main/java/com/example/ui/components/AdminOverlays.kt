@@ -2,7 +2,6 @@ package com.example.ui.components
 
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -51,7 +50,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -66,7 +64,6 @@ import com.example.data.model.FirestoreProduct
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.formatInr
-import com.example.util.ImageCompressionUtil
 
 @Composable
 fun AdminPinDialog(
@@ -631,13 +628,6 @@ private fun AdminCustomerOrderCard(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
 
             displayItems.forEach { item ->
-                val itemBitmap = remember(item.image) {
-                    if (item.image.isNotBlank()) {
-                        ImageCompressionUtil.decodeBase64DataUrl(item.image)?.asImageBitmap()
-                    } else {
-                        null
-                    }
-                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -649,12 +639,21 @@ private fun AdminCustomerOrderCard(
                             .background(MaterialTheme.colorScheme.surface),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (itemBitmap != null) {
-                            Image(
-                                bitmap = itemBitmap,
+                        if (item.image.isNotBlank()) {
+                            FastCachedBase64Image(
+                                dataUrl = item.image,
                                 contentDescription = item.productName,
+                                maxWidthPx = 160,
                                 contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier.fillMaxSize(),
+                                fallbackContent = {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Image,
+                                        contentDescription = item.productName,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
                             )
                         } else {
                             Icon(

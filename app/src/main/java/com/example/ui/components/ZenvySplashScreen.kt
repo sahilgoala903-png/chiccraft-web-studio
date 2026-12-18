@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -9,7 +8,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,17 +33,14 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.util.ImageCompressionUtil
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -72,6 +67,7 @@ fun ZenvySplashScreen(
             ZenvyPandaLogoMark(
                 logoImageBase64 = logoImageBase64,
                 contentDescription = "$resolvedName panda logo",
+                maxWidthPx = 280,
                 modifier = Modifier.size(144.dp)
             )
 
@@ -121,36 +117,33 @@ fun ZenvyPandaLogoMark(
     modifier: Modifier = Modifier,
     logoImageBase64: String = "",
     contentDescription: String = "ZENVY panda logo",
-    showBorder: Boolean = true
+    showBorder: Boolean = true,
+    maxWidthPx: Int = 180
 ) {
-    val customBitmap = remember(logoImageBase64) {
-        if (logoImageBase64.isNotBlank()) {
-            ImageCompressionUtil.decodeBase64DataUrl(logoImageBase64)?.asImageBitmap()
-        } else {
-            null
-        }
-    }
-
     Surface(
         shape = CircleShape,
         color = Color(0xFFF1E5D7),
         border = if (showBorder) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         modifier = modifier
     ) {
-        if (customBitmap != null) {
-            Image(
-                bitmap = customBitmap,
+        if (logoImageBase64.isNotBlank()) {
+            FastCachedBase64Image(
+                dataUrl = logoImageBase64,
                 contentDescription = contentDescription,
+                maxWidthPx = maxWidthPx,
                 contentScale = ContentScale.Crop,
+                placeholderColor = Color(0xFFF1E5D7),
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
             )
         } else {
-            Image(
-                painter = painterResource(id = R.drawable.img_zenvy_panda_logo_1797581451031),
+            FastCachedDrawableImage(
+                drawableResId = R.drawable.img_zenvy_panda_logo_1797581451031,
                 contentDescription = contentDescription,
+                maxWidthPx = maxWidthPx,
                 contentScale = ContentScale.Crop,
+                placeholderColor = Color(0xFFF1E5D7),
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
@@ -159,243 +152,201 @@ fun ZenvyPandaLogoMark(
     }
 }
 
+private val PandaBlack = Color(0xFF181818)
+private val PandaWhite = Color(0xFFFFFFFF)
+private val BlushPink = Color(0xFFF3B5BE)
+private val GroundBeige = Color(0xFFE6DDD0)
+
 @Composable
 fun CutePandaAnimation(
     isRunning: Boolean,
     modifier: Modifier = Modifier
 ) {
     val transition = rememberInfiniteTransition(label = "cute_panda")
-
-    val stridePhase by transition.animateFloat(
+    val animPhase by transition.animateFloat(
         initialValue = 0f,
         targetValue = (2f * Math.PI).toFloat(),
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = if (isRunning) 520 else 920, easing = LinearEasing),
+            animation = tween(durationMillis = if (isRunning) 620 else 900, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "stride_phase"
+        label = "panda_phase"
     )
-
-    val wavePhase by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2f * Math.PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 680, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "wave_phase"
-    )
-
-    val trackShift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "track_shift"
-    )
-
-    val pandaBlack = Color(0xFF181818)
-    val pandaWhite = Color(0xFFFFFFFF)
-    val blushPink = Color(0xFFF3B5BE)
-    val groundBeige = Color(0xFFE6DDD0)
+    val smilePath = remember { Path() }
 
     Canvas(modifier = modifier) {
         val w = size.width
         val h = size.height
-        val bounce = if (isRunning) {
-            -abs(sin(stridePhase.toDouble())).toFloat() * (h * 0.065f)
-        } else {
-            -abs(sin(stridePhase.toDouble())).toFloat() * (h * 0.03f)
-        }
-        val legSwing = if (isRunning) sin(stridePhase.toDouble()).toFloat() * 32f else 0f
-        val backArmSwing = if (isRunning) -legSwing * 0.85f else sin(stridePhase.toDouble()).toFloat() * 6f
-        val waveAngle = -125f + sin(wavePhase.toDouble()).toFloat() * 24f
-        val headTilt = sin(wavePhase.toDouble()).toFloat() * 5f
+        val sinVal = sin(animPhase.toDouble()).toFloat()
+        val absSin = abs(sinVal)
+
+        val bounce = if (isRunning) -absSin * (h * 0.055f) else -absSin * (h * 0.025f)
+        val legSwing = if (isRunning) sinVal * 28f else 0f
+        val backArmSwing = if (isRunning) -legSwing * 0.8f else sinVal * 5f
+        val waveAngle = -125f + sinVal * 22f
+        val headTilt = sinVal * 4f
 
         val cx = w * 0.5f
         val groundY = h * 0.86f
+        val shadowScale = 1f - absSin * (if (isRunning) 0.14f else 0.06f)
 
-        // Animated ground shadow
-        val shadowScale = if (isRunning) {
-            1f - abs(sin(stridePhase.toDouble())).toFloat() * 0.18f
-        } else {
-            1f - abs(sin(stridePhase.toDouble())).toFloat() * 0.08f
-        }
         drawOval(
-            color = groundBeige,
+            color = GroundBeige,
             topLeft = Offset(cx - (w * 0.24f * shadowScale), groundY - 4f),
-            size = Size(w * 0.48f * shadowScale, h * 0.07f)
+            size = Size(w * 0.48f * shadowScale, h * 0.065f)
         )
 
-        // Running speed lines when in running mode
         if (isRunning) {
-            for (i in 0..2) {
-                val dashOffset = ((trackShift + i * 0.33f) % 1f)
-                val lineX = w * (0.14f - dashOffset * 0.12f)
-                val lineY = groundY - h * (0.12f + i * 0.09f)
-                drawLine(
-                    color = groundBeige,
-                    start = Offset(lineX, lineY),
-                    end = Offset(lineX + w * 0.08f, lineY),
-                    strokeWidth = 3f,
-                    cap = StrokeCap.Round
-                )
-            }
+            val shift = (animPhase / (2f * Math.PI.toFloat()))
+            val x1 = w * (0.14f - shift * 0.10f)
+            drawLine(
+                color = GroundBeige,
+                start = Offset(x1, groundY - h * 0.14f),
+                end = Offset(x1 + w * 0.08f, groundY - h * 0.14f),
+                strokeWidth = 3f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = GroundBeige,
+                start = Offset(x1 + 4f, groundY - h * 0.24f),
+                end = Offset(x1 + w * 0.07f, groundY - h * 0.24f),
+                strokeWidth = 3f,
+                cap = StrokeCap.Round
+            )
         }
 
-        // Left / back leg
+        // Back leg
         rotate(degrees = -legSwing, pivot = Offset(cx - w * 0.06f, h * 0.65f + bounce)) {
             drawRoundRect(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(cx - w * 0.12f, h * 0.63f + bounce),
                 size = Size(w * 0.11f, h * 0.18f),
                 cornerRadius = CornerRadius(14f, 14f)
             )
         }
 
-        // Left / resting arm
+        // Resting arm
         rotate(degrees = backArmSwing, pivot = Offset(cx - w * 0.10f, h * 0.50f + bounce)) {
             drawRoundRect(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(cx - w * 0.16f, h * 0.49f + bounce),
                 size = Size(w * 0.095f, h * 0.16f),
                 cornerRadius = CornerRadius(12f, 12f)
             )
         }
 
-        // Chubby white body with clean black outline
+        // White body + clean black stroke
         drawOval(
-            color = pandaWhite,
+            color = PandaWhite,
             topLeft = Offset(cx - w * 0.17f, h * 0.46f + bounce),
             size = Size(w * 0.34f, h * 0.28f)
         )
         drawOval(
-            color = pandaBlack,
+            color = PandaBlack,
             topLeft = Offset(cx - w * 0.17f, h * 0.46f + bounce),
             size = Size(w * 0.34f, h * 0.28f),
-            style = Stroke(width = 3.5f)
+            style = Stroke(width = 3.2f)
         )
 
-        // Little black tail
+        // Little tail
         drawCircle(
-            color = pandaBlack,
-            radius = w * 0.042f,
+            color = PandaBlack,
+            radius = w * 0.04f,
             center = Offset(cx - w * 0.18f, h * 0.62f + bounce)
         )
 
-        // Right / front leg
+        // Front leg
         rotate(degrees = legSwing, pivot = Offset(cx + w * 0.05f, h * 0.65f + bounce)) {
             drawRoundRect(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(cx + w * 0.01f, h * 0.63f + bounce),
                 size = Size(w * 0.11f, h * 0.18f),
                 cornerRadius = CornerRadius(14f, 14f)
             )
         }
 
-        // Right arm raised & waving cheerfully!
-        val wavePivot = Offset(cx + w * 0.14f, h * 0.50f + bounce)
-        rotate(degrees = waveAngle, pivot = wavePivot) {
+        // Waving arm
+        rotate(degrees = waveAngle, pivot = Offset(cx + w * 0.14f, h * 0.50f + bounce)) {
             drawRoundRect(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(cx + w * 0.10f, h * 0.49f + bounce),
                 size = Size(w * 0.095f, h * 0.17f),
                 cornerRadius = CornerRadius(12f, 12f)
             )
-            // Cute pink paw pad on waving paw
             drawCircle(
-                color = blushPink,
-                radius = w * 0.026f,
+                color = BlushPink,
+                radius = w * 0.025f,
                 center = Offset(cx + w * 0.147f, h * 0.63f + bounce)
             )
         }
 
-        // Head group with joyful tilt
+        // Head
         val headCenter = Offset(cx + w * 0.01f, h * 0.34f + bounce)
         rotate(degrees = headTilt, pivot = headCenter) {
-            // Ears
             drawCircle(
-                color = pandaBlack,
+                color = PandaBlack,
                 radius = w * 0.075f,
                 center = Offset(headCenter.x - w * 0.15f, headCenter.y - w * 0.14f)
             )
             drawCircle(
-                color = pandaBlack,
+                color = PandaBlack,
                 radius = w * 0.075f,
                 center = Offset(headCenter.x + w * 0.15f, headCenter.y - w * 0.14f)
             )
-
-            // Head base
+            drawCircle(color = PandaWhite, radius = w * 0.19f, center = headCenter)
             drawCircle(
-                color = pandaWhite,
-                radius = w * 0.19f,
-                center = headCenter
-            )
-            drawCircle(
-                color = pandaBlack,
+                color = PandaBlack,
                 radius = w * 0.19f,
                 center = headCenter,
-                style = Stroke(width = 3.5f)
+                style = Stroke(width = 3.2f)
             )
-
-            // Eye patches
             drawOval(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(headCenter.x - w * 0.11f, headCenter.y - w * 0.06f),
                 size = Size(w * 0.085f, w * 0.105f)
             )
             drawOval(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(headCenter.x + w * 0.04f, headCenter.y - w * 0.06f),
                 size = Size(w * 0.085f, w * 0.105f)
             )
-
-            // Sparkly eyes
             drawCircle(
-                color = pandaWhite,
+                color = PandaWhite,
                 radius = w * 0.019f,
                 center = Offset(headCenter.x - w * 0.06f, headCenter.y - w * 0.015f)
             )
             drawCircle(
-                color = pandaWhite,
+                color = PandaWhite,
                 radius = w * 0.019f,
                 center = Offset(headCenter.x + w * 0.09f, headCenter.y - w * 0.015f)
             )
-
-            // Rosy cheeks
             drawCircle(
-                color = blushPink,
+                color = BlushPink,
                 radius = w * 0.032f,
                 center = Offset(headCenter.x - w * 0.12f, headCenter.y + w * 0.06f)
             )
             drawCircle(
-                color = blushPink,
+                color = BlushPink,
                 radius = w * 0.032f,
                 center = Offset(headCenter.x + w * 0.135f, headCenter.y + w * 0.06f)
             )
-
-            // Nose
             drawOval(
-                color = pandaBlack,
+                color = PandaBlack,
                 topLeft = Offset(headCenter.x - w * 0.012f, headCenter.y + w * 0.025f),
                 size = Size(w * 0.045f, w * 0.03f)
             )
 
-            // Cute happy smile curve
-            val smilePath = Path().apply {
-                moveTo(headCenter.x - w * 0.02f, headCenter.y + w * 0.072f)
-                quadraticTo(
-                    headCenter.x + w * 0.01f,
-                    headCenter.y + w * 0.105f,
-                    headCenter.x + w * 0.045f,
-                    headCenter.y + w * 0.072f
-                )
-            }
+            smilePath.reset()
+            smilePath.moveTo(headCenter.x - w * 0.02f, headCenter.y + w * 0.072f)
+            smilePath.quadraticTo(
+                headCenter.x + w * 0.01f,
+                headCenter.y + w * 0.105f,
+                headCenter.x + w * 0.045f,
+                headCenter.y + w * 0.072f
+            )
             drawPath(
                 path = smilePath,
-                color = pandaBlack,
+                color = PandaBlack,
                 style = Stroke(width = 2.6f, cap = StrokeCap.Round)
             )
         }

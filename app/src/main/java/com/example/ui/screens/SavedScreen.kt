@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,6 +44,7 @@ import com.example.R
 import com.example.data.model.FashionProduct
 import com.example.data.model.formatInr
 import com.example.ui.components.EditorialMasthead
+import com.example.ui.components.FastCachedDrawableImage
 import com.example.ui.viewmodel.StorefrontUiState
 
 @Composable
@@ -175,9 +174,10 @@ private fun SavedProductRow(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(
-                painter = painterResource(id = product.imageRes),
+            FastCachedDrawableImage(
+                drawableResId = product.imageRes,
                 contentDescription = product.title,
+                maxWidthPx = 220,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .width(86.dp)

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
@@ -72,254 +73,246 @@ fun CollectionsScreen(
     val config = uiState.storeConfig
     val totalPieces = uiState.filteredFirestoreProducts.size + uiState.filteredProducts.size
 
-    Column(modifier = modifier.fillMaxSize()) {
-        EditorialMasthead(
-            bagCount = uiState.bagItemCount,
-            onSearchClick = {},
-            onBagClick = onBagClick,
-            onLogoSecretAdminTrigger = onSecretAdminTrigger,
-            appName = config.appName,
-            brandSubtitle = config.brandSubtitle,
-            logoImageBase64 = config.logoImageBase64
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val columns = if (maxWidth >= 600.dp) 3 else 2
+        val firestoreRows = remember(uiState.filteredFirestoreProducts, columns) {
+            uiState.filteredFirestoreProducts.chunked(columns)
+        }
+        val sampleRows = remember(uiState.filteredProducts, columns) {
+            uiState.filteredProducts.chunked(columns)
+        }
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 28.dp)
-        ) {
-            item {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
-                    Text(
-                        text = "ATELIER CATALOG",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
+        Column(modifier = Modifier.fillMaxSize()) {
+            EditorialMasthead(
+                bagCount = uiState.bagItemCount,
+                onSearchClick = {},
+                onBagClick = onBagClick,
+                onLogoSecretAdminTrigger = onSecretAdminTrigger,
+                appName = config.appName,
+                brandSubtitle = config.brandSubtitle,
+                logoImageBase64 = config.logoImageBase64
+            )
+
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 28.dp)
+            ) {
+                item(key = "catalog_search_header") {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                        Text(
+                            text = "ATELIER CATALOG",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Text(
+                            text = "Women’s Ready-to-Wear",
+                            style = MaterialTheme.typography.headlineLarge,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = uiState.searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            placeholder = {
+                                Text(
+                                    text = stringResource(R.string.search_placeholder),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            },
+                            trailingIcon = {
+                                if (uiState.searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { onSearchQueryChange("") },
+                                        modifier = Modifier.minimumInteractiveComponentSize()
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Close,
+                                            contentDescription = "Clear search"
+                                        )
+                                    }
+                                }
+                            },
+                            singleLine = true,
+                            shape = RoundedCornerShape(50),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("collections_search_input")
+                        )
+                    }
+                }
+
+                item(key = "catalog_categories") {
+                    CategoryFilterRow(
+                        categories = config.categories,
+                        selectedCategoryName = uiState.selectedCategoryName,
+                        onCategoryNameSelected = onCategorySelected
                     )
-                    Text(
-                        text = "Women’s Ready-to-Wear",
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = uiState.searchQuery,
-                        onValueChange = onSearchQueryChange,
-                        placeholder = {
-                            Text(
-                                text = stringResource(R.string.search_placeholder),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        },
-                        trailingIcon = {
-                            if (uiState.searchQuery.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { onSearchQueryChange("") },
-                                    modifier = Modifier.minimumInteractiveComponentSize()
+                }
+
+                item(key = "catalog_sort_row") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "$totalPieces pieces",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clickable { sortMenuExpanded = true }
+                                    .testTag("sort_dropdown_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Clear search"
+                                        imageVector = Icons.Outlined.SwapVert,
+                                        contentDescription = "Sort options",
+                                        modifier = Modifier.size(16.dp),
+                                        tint = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = uiState.sortOption.label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurface
                                     )
                                 }
                             }
-                        },
-                        singleLine = true,
-                        shape = RoundedCornerShape(50),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("collections_search_input")
-                    )
-                }
-            }
 
-            item {
-                CategoryFilterRow(
-                    categories = config.categories,
-                    selectedCategoryName = uiState.selectedCategoryName,
-                    onCategoryNameSelected = onCategorySelected
-                )
-            }
-
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "$totalPieces pieces",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clickable { sortMenuExpanded = true }
-                                .testTag("sort_dropdown_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false }
                             ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.SwapVert,
-                                    contentDescription = "Sort options",
-                                    modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = uiState.sortOption.label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        }
-
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false }
-                        ) {
-                            SortOption.entries.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(option.label) },
-                                    onClick = {
-                                        onSortOptionSelected(option)
-                                        sortMenuExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (totalPieces == 0) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 32.dp, vertical = 48.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = null,
-                            modifier = Modifier.size(44.dp),
-                            tint = MaterialTheme.colorScheme.secondary
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "No matching pieces found",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Try adjusting your search keywords or explore all Atelier collections.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(
-                            onClick = {
-                                onSearchQueryChange("")
-                                onCategorySelected("All")
-                            },
-                            shape = RoundedCornerShape(50),
-                            modifier = Modifier.testTag("reset_filters_button")
-                        ) {
-                            Text("Show All Pieces")
-                        }
-                    }
-                }
-            } else {
-                if (uiState.filteredFirestoreProducts.isNotEmpty()) {
-                    item {
-                        BoxWithConstraints(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 16.dp, end = 16.dp, bottom = 20.dp)
-                        ) {
-                            val columns = if (maxWidth >= 600.dp) 3 else 2
-                            val rows = uiState.filteredFirestoreProducts.chunked(columns)
-                            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                                rows.forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        rowItems.forEach { remote ->
-                                            LiveFirestoreProductCard(
-                                                product = remote,
-                                                isAdminLoggedIn = uiState.isAdminLoggedIn,
-                                                onProductClick = { onFirestoreProductClick(remote) },
-                                                onAddToCartClick = { onAddFirestoreToCart(remote) },
-                                                onDeleteClick = { onRequestDeleteFirestoreProduct(remote) },
-                                                modifier = Modifier.weight(1f)
-                                            )
+                                SortOption.entries.forEach { option ->
+                                    DropdownMenuItem(
+                                        text = { Text(option.label) },
+                                        onClick = {
+                                            onSortOptionSelected(option)
+                                            sortMenuExpanded = false
                                         }
-                                        repeat(columns - rowItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
-                                    }
+                                    )
                                 }
                             }
                         }
                     }
                 }
 
-                if (uiState.filteredProducts.isNotEmpty()) {
-                    item {
-                        BoxWithConstraints(
+                if (totalPieces == 0) {
+                    item(key = "catalog_empty") {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
+                                .padding(horizontal = 32.dp, vertical = 48.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            val columns = if (maxWidth >= 600.dp) 3 else 2
-                            val rows = uiState.filteredProducts.chunked(columns)
-                            Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                                rows.forEach { rowItems ->
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                    ) {
-                                        rowItems.forEach { product ->
-                                            EditorialProductCard(
-                                                product = product,
-                                                isWishlisted = uiState.wishlistIds.contains(product.id),
-                                                onProductClick = { onProductClick(product) },
-                                                onWishlistToggle = { onToggleWishlist(product.id) },
-                                                onAddToCartClick = { onAddSampleToCart(product) },
-                                                isAdminLoggedIn = uiState.isAdminLoggedIn,
-                                                onDeleteClick = { onRequestDeleteSampleProduct(product) },
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                        repeat(columns - rowItems.size) {
-                                            Spacer(modifier = Modifier.weight(1f))
-                                        }
-                                    }
-                                }
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(44.dp),
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "No matching pieces found",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Try adjusting your search keywords or explore all Atelier collections.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    onSearchQueryChange("")
+                                    onCategorySelected("All")
+                                },
+                                shape = RoundedCornerShape(50),
+                                modifier = Modifier.testTag("reset_filters_button")
+                            ) {
+                                Text("Show All Pieces")
+                            }
+                        }
+                    }
+                } else {
+                    items(
+                        items = firestoreRows,
+                        key = { row -> "col_fs_${row.firstOrNull()?.id.orEmpty()}_${row.size}" }
+                    ) { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            rowItems.forEach { remote ->
+                                LiveFirestoreProductCard(
+                                    product = remote,
+                                    isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                    onProductClick = { onFirestoreProductClick(remote) },
+                                    onAddToCartClick = { onAddFirestoreToCart(remote) },
+                                    onDeleteClick = { onRequestDeleteFirestoreProduct(remote) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(columns - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    items(
+                        items = sampleRows,
+                        key = { row -> "col_sp_${row.firstOrNull()?.id.orEmpty()}_${row.size}" }
+                    ) { rowItems ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            rowItems.forEach { product ->
+                                EditorialProductCard(
+                                    product = product,
+                                    isWishlisted = uiState.wishlistIds.contains(product.id),
+                                    onProductClick = { onProductClick(product) },
+                                    onWishlistToggle = { onToggleWishlist(product.id) },
+                                    onAddToCartClick = { onAddSampleToCart(product) },
+                                    isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                    onDeleteClick = { onRequestDeleteSampleProduct(product) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(columns - rowItems.size) {
+                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }

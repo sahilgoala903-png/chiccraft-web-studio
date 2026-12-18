@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
@@ -38,10 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -55,9 +53,10 @@ import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.ComplimentaryShippingTicker
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.EditorialProductCard
+import com.example.ui.components.FastCachedBase64Image
+import com.example.ui.components.FastCachedDrawableImage
 import com.example.ui.components.LiveFirestoreProductCard
 import com.example.ui.viewmodel.StorefrontUiState
-import com.example.util.ImageCompressionUtil
 
 @Composable
 fun AtelierHomeScreen(
@@ -78,177 +77,172 @@ fun AtelierHomeScreen(
 ) {
     val config = uiState.storeConfig
 
-    Column(modifier = modifier.fillMaxSize()) {
-        EditorialMasthead(
-            bagCount = uiState.bagItemCount,
-            onSearchClick = onSearchClick,
-            onBagClick = onBagClick,
-            onLogoSecretAdminTrigger = onSecretAdminTrigger,
-            appName = config.appName,
-            brandSubtitle = config.brandSubtitle,
-            logoImageBase64 = config.logoImageBase64
-        )
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp
+        val columns = if (isWide) 3 else 2
 
-        LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 28.dp)
-        ) {
-            item {
-                ComplimentaryShippingTicker(
-                    enabled = config.announcementEnabled,
-                    announcementText = config.announcementText
-                )
-            }
+        val firestoreRows = remember(uiState.firestoreProducts, columns) {
+            uiState.firestoreProducts.chunked(columns)
+        }
+        val featuredRows = remember(uiState.featuredProducts, columns) {
+            uiState.featuredProducts.chunked(columns)
+        }
 
-            // Dynamic Editorial Hero Banner
-            item {
-                HeroEditorialBanner(
-                    config = config,
-                    onExploreClick = { onExploreCollectionClick("All") },
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
-                )
-            }
+        Column(modifier = Modifier.fillMaxSize()) {
+            EditorialMasthead(
+                bagCount = uiState.bagItemCount,
+                onSearchClick = onSearchClick,
+                onBagClick = onBagClick,
+                onLogoSecretAdminTrigger = onSecretAdminTrigger,
+                appName = config.appName,
+                brandSubtitle = config.brandSubtitle,
+                logoImageBase64 = config.logoImageBase64
+            )
 
-            // Shop by Category Pills
-            item {
-                Column(modifier = Modifier.padding(top = 8.dp)) {
-                    Text(
-                        text = stringResource(R.string.section_categories),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.onBackground,
-                        modifier = Modifier.padding(horizontal = 20.dp)
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    CategoryFilterRow(
-                        categories = config.categories,
-                        selectedCategoryName = uiState.selectedCategoryName,
-                        onCategoryNameSelected = { catName -> onExploreCollectionClick(catName) }
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(0.dp)
+            ) {
+                item(key = "announcement_ticker") {
+                    ComplimentaryShippingTicker(
+                        enabled = config.announcementEnabled,
+                        announcementText = config.announcementText
                     )
                 }
-            }
 
-            // New Arrivals Header
-            item {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 14.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    Column {
+                // Dynamic Editorial Hero Banner
+                item(key = "hero_banner") {
+                    HeroEditorialBanner(
+                        config = config,
+                        isWide = isWide,
+                        onExploreClick = { onExploreCollectionClick("All") },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)
+                    )
+                }
+
+                // Shop by Category Pills
+                item(key = "categories_header") {
+                    Column(modifier = Modifier.padding(top = 8.dp)) {
                         Text(
-                            text = "${config.appName.uppercase()} EDIT",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
+                            text = stringResource(R.string.section_categories),
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.onBackground,
+                            modifier = Modifier.padding(horizontal = 20.dp)
                         )
-                        Text(
-                            text = stringResource(R.string.section_curated),
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MaterialTheme.colorScheme.onBackground
+                        Spacer(modifier = Modifier.height(12.dp))
+                        CategoryFilterRow(
+                            categories = config.categories,
+                            selectedCategoryName = uiState.selectedCategoryName,
+                            onCategoryNameSelected = { catName -> onExploreCollectionClick(catName) }
                         )
                     }
-                    Text(
-                        text = "View All",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier
-                            .clickable { onExploreCollectionClick("All") }
-                            .padding(vertical = 8.dp, horizontal = 4.dp)
-                            .testTag("home_view_all_link")
-                    )
                 }
-            }
 
-            // Live Firestore Products in New Arrivals
-            if (uiState.firestoreProducts.isNotEmpty()) {
-                item {
-                    BoxWithConstraints(
+                // New Arrivals Header
+                item(key = "curated_header") {
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, bottom = 22.dp)
+                            .padding(start = 20.dp, end = 20.dp, top = 26.dp, bottom = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
                     ) {
-                        val columns = if (maxWidth >= 600.dp) 3 else 2
-                        val rows = uiState.firestoreProducts.chunked(columns)
-                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            rows.forEach { rowItems ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    rowItems.forEach { remoteProduct ->
-                                        LiveFirestoreProductCard(
-                                            product = remoteProduct,
-                                            isAdminLoggedIn = uiState.isAdminLoggedIn,
-                                            onProductClick = { onFirestoreProductClick(remoteProduct) },
-                                            onAddToCartClick = { onAddFirestoreToCart(remoteProduct) },
-                                            onDeleteClick = { onRequestDeleteFirestoreProduct(remoteProduct) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(columns - rowItems.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        Column {
+                            Text(
+                                text = "${config.appName.uppercase()} EDIT",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = stringResource(R.string.section_curated),
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                        Text(
+                            text = "View All",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clickable { onExploreCollectionClick("All") }
+                                .padding(vertical = 8.dp, horizontal = 4.dp)
+                                .testTag("home_view_all_link")
+                        )
+                    }
+                }
+
+                // True Lazy Rows for Live Firestore Products
+                items(
+                    items = firestoreRows,
+                    key = { row -> "fs_row_${row.firstOrNull()?.id.orEmpty()}_${row.size}" }
+                ) { rowItems ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        rowItems.forEach { remoteProduct ->
+                            LiveFirestoreProductCard(
+                                product = remoteProduct,
+                                isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                onProductClick = { onFirestoreProductClick(remoteProduct) },
+                                onAddToCartClick = { onAddFirestoreToCart(remoteProduct) },
+                                onDeleteClick = { onRequestDeleteFirestoreProduct(remoteProduct) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(columns - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
-            }
 
-            // Responsive 2-col or 3-col Grid of Sample Boutique Products
-            if (uiState.featuredProducts.isNotEmpty()) {
-                item {
-                    val arrivals = uiState.featuredProducts
-                    BoxWithConstraints(
+                // True Lazy Rows for Featured Catalog Products
+                items(
+                    items = featuredRows,
+                    key = { row -> "sp_row_${row.firstOrNull()?.id.orEmpty()}_${row.size}" }
+                ) { rowItems ->
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                            .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        val columns = if (maxWidth >= 600.dp) 3 else 2
-                        val rows = arrivals.chunked(columns)
-                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                            rows.forEach { rowItems ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
-                                ) {
-                                    rowItems.forEach { product ->
-                                        EditorialProductCard(
-                                            product = product,
-                                            isWishlisted = uiState.wishlistIds.contains(product.id),
-                                            onProductClick = { onProductClick(product) },
-                                            onWishlistToggle = { onToggleWishlist(product.id) },
-                                            onAddToCartClick = { onAddSampleToCart(product) },
-                                            isAdminLoggedIn = uiState.isAdminLoggedIn,
-                                            onDeleteClick = { onRequestDeleteSampleProduct(product) },
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                    }
-                                    repeat(columns - rowItems.size) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
+                        rowItems.forEach { product ->
+                            EditorialProductCard(
+                                product = product,
+                                isWishlisted = uiState.wishlistIds.contains(product.id),
+                                onProductClick = { onProductClick(product) },
+                                onWishlistToggle = { onToggleWishlist(product.id) },
+                                onAddToCartClick = { onAddSampleToCart(product) },
+                                isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                onDeleteClick = { onRequestDeleteSampleProduct(product) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(columns - rowItems.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
-            }
 
-            // Editorial Lookbook Magazine Feature Card
-            item {
-                LookbookEditorialTeaser(
-                    onOpenLookbook = onOpenLookbookClick,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 28.dp)
-                )
-            }
+                // Editorial Lookbook Magazine Feature Card
+                item(key = "lookbook_teaser") {
+                    LookbookEditorialTeaser(
+                        onOpenLookbook = onOpenLookbookClick,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 20.dp)
+                    )
+                }
 
-            // Boutique Craftsmanship Footer
-            item {
-                AtelierPromiseFooter(
-                    appName = config.appName,
-                    modifier = Modifier.padding(horizontal = 16.dp)
-                )
+                // Boutique Craftsmanship Footer
+                item(key = "atelier_footer") {
+                    AtelierPromiseFooter(
+                        appName = config.appName,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                }
             }
         }
     }
@@ -257,196 +251,190 @@ fun AtelierHomeScreen(
 @Composable
 private fun HeroEditorialBanner(
     config: StoreAppConfig,
+    isWide: Boolean,
     onExploreClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val customBannerBitmap = remember(config.bannerImageBase64) {
-        if (config.bannerImageBase64.isNotBlank()) {
-            ImageCompressionUtil.decodeBase64DataUrl(config.bannerImageBase64)?.asImageBitmap()
-        } else {
-            null
-        }
-    }
     val heading = config.bannerHeading.ifBlank { stringResource(R.string.hero_title) }
     val subtext = config.bannerSubtext.trim()
     val buttonText = config.bannerButtonText.ifBlank { stringResource(R.string.hero_cta) }
+    val bannerAspect = 736f / 1234f
 
-    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
-        val isWide = maxWidth >= 600.dp
-        val bannerAspect = 736f / 1234f
-
-        Surface(
-            shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isWide) {
-                        Modifier.height(480.dp)
-                    } else {
-                        Modifier.aspectRatio(bannerAspect)
-                    }
-                )
-                .clip(MaterialTheme.shapes.large)
-                .clickable { onExploreClick() }
-                .testTag("hero_banner_card")
-        ) {
-            if (isWide) {
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    verticalAlignment = Alignment.CenterVertically
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = modifier
+            .fillMaxWidth()
+            .then(
+                if (isWide) {
+                    Modifier.height(480.dp)
+                } else {
+                    Modifier.aspectRatio(bannerAspect)
+                }
+            )
+            .clip(MaterialTheme.shapes.large)
+            .clickable { onExploreClick() }
+            .testTag("hero_banner_card")
+    ) {
+        if (isWide) {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 28.dp, vertical = 24.dp),
+                    verticalArrangement = Arrangement.Center
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 28.dp, vertical = 24.dp),
-                        verticalArrangement = Arrangement.Center
+                    Text(
+                        text = heading,
+                        style = MaterialTheme.typography.displayMedium.copy(
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    )
+
+                    if (subtext.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = subtext,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(20.dp))
+
+                    Button(
+                        onClick = onExploreClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                        modifier = Modifier.testTag("hero_explore_button")
                     ) {
                         Text(
-                            text = heading,
-                            style = MaterialTheme.typography.displayMedium.copy(
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
+                            text = buttonText,
+                            style = MaterialTheme.typography.labelLarge
                         )
-
-                        if (subtext.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(8.dp))
-                            Text(
-                                text = subtext,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(20.dp))
-
-                        Button(
-                            onClick = onExploreClick,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                            modifier = Modifier.testTag("hero_explore_button")
-                        ) {
-                            Text(
-                                text = buttonText,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    if (customBannerBitmap != null) {
-                        Image(
-                            bitmap = customBannerBitmap,
-                            contentDescription = heading,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                        )
-                    } else {
-                        Image(
-                            painter = painterResource(id = R.drawable.banner),
-                            contentDescription = heading,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxSize()
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    if (customBannerBitmap != null) {
-                        Image(
-                            bitmap = customBannerBitmap,
-                            contentDescription = heading,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
+
+                if (config.bannerImageBase64.isNotBlank()) {
+                    FastCachedBase64Image(
+                        dataUrl = config.bannerImageBase64,
+                        contentDescription = heading,
+                        maxWidthPx = 600,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    )
+                } else {
+                    FastCachedDrawableImage(
+                        drawableResId = R.drawable.banner,
+                        contentDescription = heading,
+                        maxWidthPx = 600,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxSize()
+                    )
+                }
+            }
+        } else {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (config.bannerImageBase64.isNotBlank()) {
+                    FastCachedBase64Image(
+                        dataUrl = config.bannerImageBase64,
+                        contentDescription = heading,
+                        maxWidthPx = 600,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    FastCachedDrawableImage(
+                        drawableResId = R.drawable.banner,
+                        contentDescription = heading,
+                        maxWidthPx = 600,
+                        contentScale = ContentScale.Fit,
+                        alignment = Alignment.TopCenter,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.0f to Color.Transparent,
+                                0.66f to Color.Transparent,
+                                0.83f to Color.White.copy(alpha = 0.88f),
+                                1.0f to Color.White.copy(alpha = 0.96f)
+                            )
                         )
-                    } else {
-                        Image(
-                            painter = painterResource(id = R.drawable.banner),
-                            contentDescription = heading,
-                            contentScale = ContentScale.Fit,
-                            alignment = Alignment.TopCenter,
-                            modifier = Modifier.fillMaxSize()
+                )
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = heading,
+                        style = MaterialTheme.typography.headlineLarge.copy(
+                            color = MaterialTheme.colorScheme.onBackground
+                        ),
+                        textAlign = TextAlign.Center
+                    )
+
+                    if (subtext.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = subtext,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
                         )
                     }
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0.0f to Color.Transparent,
-                                    0.66f to Color.Transparent,
-                                    0.83f to Color.White.copy(alpha = 0.88f),
-                                    1.0f to Color.White.copy(alpha = 0.96f)
-                                )
-                            )
-                    )
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(horizontal = 22.dp, vertical = 20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                    Button(
+                        onClick = onExploreClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(50),
+                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                        modifier = Modifier.testTag("hero_explore_button")
                     ) {
                         Text(
-                            text = heading,
-                            style = MaterialTheme.typography.headlineLarge.copy(
-                                color = MaterialTheme.colorScheme.onBackground
-                            ),
-                            textAlign = TextAlign.Center
+                            text = buttonText,
+                            style = MaterialTheme.typography.labelLarge
                         )
-
-                        if (subtext.isNotBlank()) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = subtext,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        Button(
-                            onClick = onExploreClick,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(50),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                            modifier = Modifier.testTag("hero_explore_button")
-                        ) {
-                            Text(
-                                text = buttonText,
-                                style = MaterialTheme.typography.labelLarge
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.ArrowForward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -473,9 +461,10 @@ private fun LookbookEditorialTeaser(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_silk_gown_1797268871905),
+            FastCachedDrawableImage(
+                drawableResId = R.drawable.img_silk_gown_1797268871905,
                 contentDescription = "The Zenvy Lookbook preview",
+                maxWidthPx = 300,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .width(132.dp)

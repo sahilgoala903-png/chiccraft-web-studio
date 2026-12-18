@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -60,25 +59,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.graphics.asImageBitmap
 import com.example.R
 import com.example.data.model.BagLineItem
 import com.example.data.model.FashionProduct
 import com.example.data.model.formatInr
 import com.example.ui.components.CutePandaAnimation
 import com.example.ui.components.EditorialMasthead
+import com.example.ui.components.FastCachedBase64Image
+import com.example.ui.components.FastCachedDrawableImage
 import com.example.ui.viewmodel.DeliveryTier
 import com.example.ui.viewmodel.OrderConfirmation
 import com.example.ui.viewmodel.PaymentMethod
 import com.example.ui.viewmodel.StorefrontUiState
-import com.example.util.ImageCompressionUtil
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -669,10 +667,6 @@ private fun BagItemCard(
     onDecrement: () -> Unit,
     onRemove: () -> Unit
 ) {
-    val decodedBitmap = remember(item.imageBase64) {
-        item.imageBase64?.let { ImageCompressionUtil.decodeBase64DataUrl(it)?.asImageBitmap() }
-    }
-
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -704,19 +698,29 @@ private fun BagItemCard(
             ) {
                 when {
                     item.imageRes != null -> {
-                        Image(
-                            painter = painterResource(id = item.imageRes),
+                        FastCachedDrawableImage(
+                            drawableResId = item.imageRes,
                             contentDescription = item.title,
+                            maxWidthPx = 200,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                    decodedBitmap != null -> {
-                        Image(
-                            bitmap = decodedBitmap,
+                    !item.imageBase64.isNullOrBlank() -> {
+                        FastCachedBase64Image(
+                            dataUrl = item.imageBase64,
                             contentDescription = item.title,
+                            maxWidthPx = 200,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
+                            modifier = Modifier.fillMaxSize(),
+                            fallbackContent = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Image,
+                                    contentDescription = item.title,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
                         )
                     }
                     else -> {

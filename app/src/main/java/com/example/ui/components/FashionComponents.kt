@@ -2,11 +2,8 @@ package com.example.ui.components
 
 import android.os.SystemClock
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -59,13 +56,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
@@ -79,7 +73,6 @@ import com.example.data.model.FirestoreProduct
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.formatInr
 import com.example.data.model.parsePriceInr
-import com.example.util.ImageCompressionUtil
 import kotlinx.coroutines.delay
 
 @Composable
@@ -264,6 +257,7 @@ fun CategoryFilterRow(
                 } else {
                     MaterialTheme.colorScheme.surfaceContainerLowest
                 },
+                animationSpec = tween(durationMillis = 110),
                 label = "chip_bg"
             )
             val textColor by animateColorAsState(
@@ -272,15 +266,10 @@ fun CategoryFilterRow(
                 } else {
                     MaterialTheme.colorScheme.onSurface
                 },
+                animationSpec = tween(durationMillis = 110),
                 label = "chip_text"
             )
-            val thumbBitmap = remember(category.imageBase64) {
-                if (category.imageBase64.isNotBlank()) {
-                    ImageCompressionUtil.decodeBase64DataUrl(category.imageBase64)?.asImageBitmap()
-                } else {
-                    null
-                }
-            }
+            val hasCategoryThumb = category.imageBase64.isNotBlank()
 
             Surface(
                 shape = CircleShape,
@@ -300,14 +289,15 @@ fun CategoryFilterRow(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier.padding(
-                        start = if (thumbBitmap != null) 8.dp else 18.dp,
+                        start = if (hasCategoryThumb) 8.dp else 18.dp,
                         end = 18.dp
                     )
                 ) {
-                    if (thumbBitmap != null) {
-                        Image(
-                            bitmap = thumbBitmap,
-                            contentDescription = null,
+                    if (hasCategoryThumb) {
+                        FastCachedBase64Image(
+                            dataUrl = category.imageBase64,
+                            contentDescription = category.name,
+                            maxWidthPx = 120,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
                                 .size(24.dp)
@@ -335,9 +325,6 @@ fun LiveFirestoreProductCard(
     onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val imageBitmap = remember(product.image) {
-        ImageCompressionUtil.decodeBase64DataUrl(product.image)?.asImageBitmap()
-    }
     var justAdded by remember(product.id) { mutableStateOf(false) }
 
     val parsedPrice = remember(product.price) { parsePriceInr(product.price) }
@@ -377,12 +364,21 @@ fun LiveFirestoreProductCard(
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surface)
             ) {
-                if (imageBitmap != null) {
-                    Image(
-                        bitmap = imageBitmap,
+                if (product.image.isNotBlank()) {
+                    FastCachedBase64Image(
+                        dataUrl = product.image,
                         contentDescription = product.name,
+                        maxWidthPx = 420,
                         contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                        modifier = Modifier.fillMaxSize(),
+                        fallbackContent = {
+                            Icon(
+                                imageVector = Icons.Outlined.Image,
+                                contentDescription = product.name,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(36.dp)
+                            )
+                        }
                     )
                 } else {
                     Box(
@@ -567,12 +563,6 @@ fun EditorialProductCard(
         }
     }
 
-    val heartScale by animateFloatAsState(
-        targetValue = if (isWishlisted) 1.15f else 1.0f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
-        label = "heart_scale"
-    )
-
     Surface(
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
@@ -591,9 +581,10 @@ fun EditorialProductCard(
                     .clip(MaterialTheme.shapes.small)
                     .background(MaterialTheme.colorScheme.surface)
             ) {
-                Image(
-                    painter = painterResource(id = product.imageRes),
+                FastCachedDrawableImage(
+                    drawableResId = product.imageRes,
                     contentDescription = product.title,
+                    maxWidthPx = 420,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -645,9 +636,7 @@ fun EditorialProductCard(
                                 imageVector = if (isWishlisted) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                                 contentDescription = if (isWishlisted) "Remove from saved" else "Save piece",
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .scale(heartScale)
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }

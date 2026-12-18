@@ -20,6 +20,7 @@ import com.example.data.model.parsePriceInr
 import com.example.data.remote.ZenvyFirebaseProductsSource
 import com.example.data.repository.FashionRepository
 import com.example.util.ImageCompressionUtil
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -161,12 +163,73 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         AdminState(loggedIn, panelVisible, submitting)
     }
 
+    private val cachedProductsFlow = MutableStateFlow<List<FirestoreProduct>>(emptyList())
+    private val cachedConfigFlow = MutableStateFlow<StoreAppConfig?>(null)
+    private val hasLiveProductsEmission = MutableStateFlow(false)
+    private val hasLiveConfigEmission = MutableStateFlow(false)
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            val savedConfig = repository.loadCachedStoreConfig()
+            if (savedConfig != null) {
+                cachedConfigFlow.value = savedConfig
+                if (savedConfig.logoImageBase64.isNotBlank()) {
+                    ImageCompressionUtil.getOrDecodeBase64Bitmap(savedConfig.logoImageBase64, 220)
+                }
+                if (savedConfig.bannerImageBase64.isNotBlank()) {
+                    ImageCompressionUtil.getOrDecodeBase64Bitmap(savedConfig.bannerImageBase64, 600)
+                }
+                if (savedConfig.welcomePandaImageBase64.isNotBlank()) {
+                    ImageCompressionUtil.getOrDecodeBase64Bitmap(savedConfig.welcomePandaImageBase64, 240)
+                }
+                savedConfig.categories.forEach { cat ->
+                    if (cat.imageBase64.isNotBlank()) {
+                        ImageCompressionUtil.getOrDecodeBase64Bitmap(cat.imageBase64, 120)
+                    }
+                }
+            } else {
+                ImageCompressionUtil.getOrDecodeDrawableBitmap(getApplication(), com.example.R.drawable.banner, 600)
+                ImageCompressionUtil.getOrDecodeDrawableBitmap(getApplication(), com.example.R.drawable.img_zenvy_panda_logo_1797581451031, 220)
+            }
+
+            val savedProducts = repository.loadCachedProducts()
+            if (savedProducts.isNotEmpty()) {
+                cachedProductsFlow.value = savedProducts
+                savedProducts.take(6).forEach { prod ->
+                    if (prod.image.isNotBlank()) {
+                        ImageCompressionUtil.getOrDecodeBase64Bitmap(prod.image, 420)
+                    }
+                }
+            }
+
+            repository.allProducts.take(4).forEach { sample ->
+                ImageCompressionUtil.getOrDecodeDrawableBitmap(getApplication(), sample.imageRes, 420)
+            }
+        }
+    }
+
     private val liveStoreConfig = firebaseSource.observeStoreConfig()
-        .onEach { repository.cacheBrandAndWelcome(it) }
-        .catch { emit(StoreAppConfig()) }
+        .onEach { config ->
+            hasLiveConfigEmission.value = true
+            cachedConfigFlow.value = config
+            viewModelScope.launch {
+                repository.cacheBrandAndWelcome(config)
+                repository.saveCachedStoreConfig(config)
+            }
+        }
+        .catch { emit(cachedConfigFlow.value ?: StoreAppConfig()) }
+        .onStart { emit(cachedConfigFlow.value ?: StoreAppConfig()) }
 
     private val liveFirestoreProducts = firebaseSource.observeProducts()
-        .catch { emit(emptyList()) }
+        .onEach { items ->
+            hasLiveProductsEmission.value = true
+            cachedProductsFlow.value = items
+            viewModelScope.launch {
+                repository.saveCachedProducts(items)
+            }
+        }
+        .catch { emit(cachedProductsFlow.value) }
+        .onStart { emit(cachedProductsFlow.value) }
 
     private val liveAdminOrders = combine(
         isAdminLoggedIn.flatMapLatest { loggedIn ->
@@ -189,10 +252,14 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
 
     private val remoteFlow = combine(
         liveStoreConfig,
+        cachedConfigFlow,
         liveFirestoreProducts,
+        cachedProductsFlow,
         liveAdminOrders
-    ) { config, remoteProducts, ordersList ->
-        RemoteSnapshot(config, remoteProducts, ordersList)
+    ) { liveCfg, cachedCfg, liveProds, cachedProds, ordersList ->
+        val effectiveConfig = if (!hasLiveConfigEmission.value && cachedCfg != null) cachedCfg else liveCfg
+        val effectiveProds = if (!hasLiveProductsEmission.value) cachedProds else liveProds
+        RemoteSnapshot(effectiveConfig, effectiveProds, ordersList)
     }
 
     private val coreStateFlow = combine(
@@ -366,8 +433,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 photoUri != null -> ImageCompressionUtil.compressUriToJpegDataUrl(
                     context = getApplication(),
                     uri = photoUri,
-                    maxWidthPx = 800,
-                    qualityPercent = 72
+                    maxWidthPx = 480,
+                    qualityPercent = 65,
+                    targetMaxBytes = 58_000
                 ).getOrElse {
                     isSubmittingAdminProduct.value = false
                     onError("Unable to process selected photo.")
@@ -377,8 +445,8 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 promotingSampleProduct != null -> ImageCompressionUtil.compressDrawableToJpegDataUrl(
                     context = getApplication(),
                     drawableResId = promotingSampleProduct.imageRes,
-                    maxWidthPx = 800,
-                    qualityPercent = 72
+                    maxWidthPx = 480,
+                    qualityPercent = 65
                 ).orEmpty()
                 else -> ""
             }
@@ -413,37 +481,67 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 )
             }
 
-            if (result.isSuccess && promotingSampleProduct != null) {
+            val hiddenSyncError = if (result.isSuccess && promotingSampleProduct != null) {
                 val updatedHidden = (uiState.value.storeConfig.hiddenSampleIds + promotingSampleProduct.id).toList()
-                firebaseSource.saveStoreConfigFields(mapOf("hiddenSampleIds" to updatedHidden))
-                repository.deleteSampleProduct(promotingSampleProduct.id)
+                val hideResult = firebaseSource.saveStoreConfigFields(mapOf("hiddenSampleIds" to updatedHidden))
+                if (hideResult.isSuccess) {
+                    repository.deleteSampleProduct(promotingSampleProduct.id)
+                    null
+                } else {
+                    hideResult.exceptionOrNull()?.localizedMessage ?: "Failed to update catalog visibility in Firebase."
+                }
+            } else {
+                null
             }
 
             isSubmittingAdminProduct.value = false
-            result.onSuccess {
-                onSuccess("Saved successfully")
-            }.onFailure { err ->
-                onError(err.localizedMessage ?: "Failed to save product.")
+            when {
+                result.isFailure -> {
+                    onError(result.exceptionOrNull()?.localizedMessage ?: "Failed to save product in Firebase.")
+                }
+                hiddenSyncError != null -> {
+                    onError(hiddenSyncError)
+                }
+                else -> {
+                    onSuccess("Saved in Firebase")
+                }
             }
         }
     }
 
     fun deleteFirestoreProduct(
         documentId: String,
+        onSuccess: (String) -> Unit,
         onError: (String) -> Unit
     ) {
         viewModelScope.launch {
-            firebaseSource.deleteProduct(documentId).onFailure { err ->
-                onError(err.localizedMessage ?: "Failed to delete product.")
+            isSubmittingAdminProduct.value = true
+            val result = firebaseSource.deleteProduct(documentId)
+            isSubmittingAdminProduct.value = false
+            result.onSuccess {
+                onSuccess("Saved in Firebase")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to delete product in Firebase.")
             }
         }
     }
 
-    fun deleteSampleProduct(productId: String) {
-        repository.deleteSampleProduct(productId)
+    fun deleteSampleProduct(
+        productId: String,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit
+    ) {
         viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
             val updatedHidden = (uiState.value.storeConfig.hiddenSampleIds + productId).toList()
-            firebaseSource.saveStoreConfigFields(mapOf("hiddenSampleIds" to updatedHidden))
+            val result = firebaseSource.saveStoreConfigFields(mapOf("hiddenSampleIds" to updatedHidden))
+            isSubmittingAdminProduct.value = false
+            result.onSuccess {
+                repository.deleteSampleProduct(productId)
+                onSuccess("Saved in Firebase")
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to delete product in Firebase.")
+            }
         }
     }
 
@@ -466,8 +564,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 ImageCompressionUtil.compressUriToJpegDataUrl(
                     context = getApplication(),
                     uri = photoUri,
-                    maxWidthPx = 900,
-                    qualityPercent = 76
+                    maxWidthPx = 640,
+                    qualityPercent = 68,
+                    targetMaxBytes = 82_000
                 ).getOrElse {
                     isSubmittingAdminProduct.value = false
                     onError("Unable to process selected banner photo.")
@@ -486,7 +585,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to save banner settings.") }
         }
     }
@@ -508,8 +607,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 ImageCompressionUtil.compressUriToJpegDataUrl(
                     context = getApplication(),
                     uri = photoUri,
-                    maxWidthPx = 512,
-                    qualityPercent = 80
+                    maxWidthPx = 280,
+                    qualityPercent = 70,
+                    targetMaxBytes = 32_000
                 ).getOrElse {
                     isSubmittingAdminProduct.value = false
                     onError("Unable to process selected logo image.")
@@ -526,7 +626,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to save logo and app name.") }
         }
     }
@@ -550,8 +650,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 ImageCompressionUtil.compressUriToJpegDataUrl(
                     context = getApplication(),
                     uri = photoUri,
-                    maxWidthPx = 512,
-                    qualityPercent = 80
+                    maxWidthPx = 280,
+                    qualityPercent = 70,
+                    targetMaxBytes = 32_000
                 ).getOrElse {
                     isSubmittingAdminProduct.value = false
                     onError("Unable to process selected panda image.")
@@ -570,7 +671,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to save welcome popup settings.") }
         }
     }
@@ -593,8 +694,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 ImageCompressionUtil.compressUriToJpegDataUrl(
                     context = getApplication(),
                     uri = photoUri,
-                    maxWidthPx = 400,
-                    qualityPercent = 76
+                    maxWidthPx = 180,
+                    qualityPercent = 65,
+                    targetMaxBytes = 18_000
                 ).getOrElse {
                     isSubmittingAdminProduct.value = false
                     onError("Unable to process category image.")
@@ -633,7 +735,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             }
             val result = firebaseSource.saveStoreConfigFields(mapOf("categories" to serialized))
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to save category.") }
         }
     }
@@ -656,7 +758,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 }
             val result = firebaseSource.saveStoreConfigFields(mapOf("categories" to updatedList))
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to delete category.") }
         }
     }
@@ -683,7 +785,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to save delivery settings.") }
         }
     }
@@ -707,7 +809,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 )
             )
             isSubmittingAdminProduct.value = false
-            result.onSuccess { onSuccess("Saved successfully") }
+            result.onSuccess { onSuccess("Saved in Firebase") }
                 .onFailure { onError(it.localizedMessage ?: "Failed to save announcement bar.") }
         }
     }

@@ -8,6 +8,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -91,15 +93,16 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             MaisonEliseTheme(darkTheme = false) {
+                val sharedViewModel: StorefrontViewModel = viewModel()
+                val liveUiState by sharedViewModel.uiState.collectAsStateWithLifecycle()
                 val prefs = remember {
                     getSharedPreferences("zenvy_admin_prefs", Context.MODE_PRIVATE)
                 }
                 val cachedAppName = remember { prefs.getString("cached_brand_app_name", "ZENVY") ?: "ZENVY" }
                 val cachedLogoBase64 = remember { prefs.getString("cached_brand_logo_base64", "") ?: "" }
-                val cachedWelcomeEnabled = remember { prefs.getBoolean("cached_welcome_enabled", true) }
 
                 var showSplash by rememberSaveable { mutableStateOf(true) }
-                var showWelcomePopup by rememberSaveable { mutableStateOf(cachedWelcomeEnabled) }
+                var welcomeDismissed by rememberSaveable { mutableStateOf(false) }
 
                 LaunchedEffect(showSplash) {
                     if (showSplash) {
@@ -110,18 +113,21 @@ class MainActivity : ComponentActivity() {
 
                 Crossfade(
                     targetState = showSplash,
-                    animationSpec = tween(durationMillis = 350),
+                    animationSpec = tween(durationMillis = 180),
                     label = "splash_transition"
                 ) { splashVisible ->
                     if (splashVisible) {
+                        val splashAppName = liveUiState.storeConfig.appName.ifBlank { cachedAppName }
+                        val splashLogo = liveUiState.storeConfig.logoImageBase64.ifBlank { cachedLogoBase64 }
                         ZenvySplashScreen(
-                            appName = cachedAppName,
-                            logoImageBase64 = cachedLogoBase64
+                            appName = splashAppName,
+                            logoImageBase64 = splashLogo
                         )
                     } else {
                         MaisonEliseApp(
-                            showWelcomePopup = showWelcomePopup,
-                            onDismissWelcomePopup = { showWelcomePopup = false }
+                            showWelcomePopup = !welcomeDismissed,
+                            onDismissWelcomePopup = { welcomeDismissed = true },
+                            viewModel = sharedViewModel
                         )
                     }
                 }
@@ -313,6 +319,10 @@ fun MaisonEliseApp(
                 NavHost(
                     navController = navController,
                     startDestination = StorefrontRoutes.ROUTE_ATELIER,
+                    enterTransition = { fadeIn(animationSpec = tween(120)) },
+                    exitTransition = { fadeOut(animationSpec = tween(90)) },
+                    popEnterTransition = { fadeIn(animationSpec = tween(120)) },
+                    popExitTransition = { fadeOut(animationSpec = tween(90)) },
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(StorefrontRoutes.ROUTE_ATELIER) {
@@ -643,12 +653,18 @@ fun MaisonEliseApp(
                 pendingDeleteTarget = null
                 when (deleteTarget) {
                     is PendingDeleteTarget.FirestoreItem -> {
-                        viewModel.deleteFirestoreProduct(deleteTarget.product.id) { err ->
-                            adminAlertMessage = err
-                        }
+                        viewModel.deleteFirestoreProduct(
+                            documentId = deleteTarget.product.id,
+                            onSuccess = { msg -> adminAlertMessage = msg },
+                            onError = { err -> adminAlertMessage = err }
+                        )
                     }
                     is PendingDeleteTarget.SampleItem -> {
-                        viewModel.deleteSampleProduct(deleteTarget.product.id)
+                        viewModel.deleteSampleProduct(
+                            productId = deleteTarget.product.id,
+                            onSuccess = { msg -> adminAlertMessage = msg },
+                            onError = { err -> adminAlertMessage = err }
+                        )
                     }
                 }
             },
@@ -666,7 +682,7 @@ fun MaisonEliseApp(
         )
     }
 
-    if (showWelcomePopup && uiState.storeConfig.welcomeEnabled) {
+    if (showWelcomePopup && uiState.storeConfig.welcomeEnabled && !uiState.showAdminPanel) {
         WelcomePopupOverlay(
             appName = uiState.storeConfig.appName,
             heading = uiState.storeConfig.welcomeHeading,
