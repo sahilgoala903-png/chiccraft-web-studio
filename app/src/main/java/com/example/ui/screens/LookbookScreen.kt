@@ -53,6 +53,7 @@ fun LookbookScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
+    onAdminClick: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -60,7 +61,9 @@ fun LookbookScreen(
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
-            onBagClick = onBagClick
+            onBagClick = onBagClick,
+            isAdminLoggedIn = uiState.isAdminLoggedIn,
+            onAdminClick = onAdminClick
         )
 
         LazyColumn(
@@ -175,7 +178,7 @@ private fun LookbookStoryCard(
 
             Column(modifier = Modifier.padding(18.dp)) {
                 Text(
-                    text = "ATELIER STYLING NOTES",
+                    text = "BOUTIQUE STYLING NOTES",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.secondary
                 )

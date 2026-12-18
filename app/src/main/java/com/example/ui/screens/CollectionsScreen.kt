@@ -54,6 +54,7 @@ import com.example.ui.viewmodel.StorefrontUiState
 fun CollectionsScreen(
     uiState: StorefrontUiState,
     onBagClick: () -> Unit,
+    onAdminClick: () -> Unit,
     onSearchQueryChange: (String) -> Unit,
     onCategorySelected: (FashionCategory) -> Unit,
     onSortOptionSelected: (SortOption) -> Unit,
@@ -67,7 +68,9 @@ fun CollectionsScreen(
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = {},
-            onBagClick = onBagClick
+            onBagClick = onBagClick,
+            isAdminLoggedIn = uiState.isAdminLoggedIn,
+            onAdminClick = onAdminClick
         )
 
         LazyColumn(

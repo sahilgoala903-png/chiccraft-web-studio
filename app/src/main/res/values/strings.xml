@@ -1,8 +1,8 @@
 <resources>
     <string name="app_name">Zenvy</string>
     <string name="brand_wordmark">ZENVY</string>
-    <string name="brand_subtitle">ATELIER · LADIES FASHION</string>
-    <string name="nav_storefront">Atelier</string>
+    <string name="brand_subtitle">LADIES FASHION · BOUTIQUE</string>
+    <string name="nav_storefront">Home</string>
     <string name="nav_catalog">Collections</string>
     <string name="nav_lookbook">Lookbook</string>
     <string name="nav_saved">Saved</string>

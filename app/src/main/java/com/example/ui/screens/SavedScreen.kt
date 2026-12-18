@@ -53,6 +53,7 @@ fun SavedScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
+    onAdminClick: () -> Unit,
     onBrowseCollectionsClick: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
     onToggleWishlist: (String) -> Unit,
@@ -63,7 +64,9 @@ fun SavedScreen(
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
-            onBagClick = onBagClick
+            onBagClick = onBagClick,
+            isAdminLoggedIn = uiState.isAdminLoggedIn,
+            onAdminClick = onAdminClick
         )
 
         if (uiState.savedProducts.isEmpty()) {

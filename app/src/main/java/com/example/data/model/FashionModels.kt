@@ -49,6 +49,14 @@ data class FashionProduct(
     val isFeatured: Boolean = false
 )
 
+data class FirestoreProduct(
+    val id: String,
+    val name: String,
+    val price: String,
+    val size: String,
+    val image: String
+)
+
 data class LookbookStory(
     val id: String,
     val issueNumber: String,

@@ -33,6 +33,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -48,6 +51,11 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.model.FirestoreProduct
+import com.example.ui.components.AdminAlertDialog
+import com.example.ui.components.AdminPanelSheet
+import com.example.ui.components.AdminPinDialog
+import com.example.ui.components.DeleteProductConfirmDialog
 import com.example.ui.navigation.StorefrontRoutes
 import com.example.ui.screens.AtelierHomeScreen
 import com.example.ui.screens.BagAndCheckoutScreen
@@ -123,6 +131,10 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
 
+    var showPinPrompt by remember { mutableStateOf(false) }
+    var adminAlertMessage by remember { mutableStateOf<String?>(null) }
+    var pendingDeleteProduct by remember { mutableStateOf<FirestoreProduct?>(null) }
+
     val isTopLevelRoute = topLevelDestinations.any { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
     }
@@ -134,6 +146,14 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
             }
             launchSingleTop = true
             restoreState = true
+        }
+    }
+
+    fun handleAdminButtonClick() {
+        if (uiState.isAdminLoggedIn) {
+            viewModel.openAdminPanel()
+        } else {
+            showPinPrompt = true
         }
     }
 
@@ -219,6 +239,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
+                            onAdminClick = ::handleAdminButtonClick,
                             onExploreCollectionClick = { category ->
                                 viewModel.selectCategory(category)
                                 navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS)
@@ -227,7 +248,10 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
                             },
-                            onToggleWishlist = viewModel::toggleWishlist
+                            onToggleWishlist = viewModel::toggleWishlist,
+                            onRequestDeleteFirestoreProduct = { remoteProduct ->
+                                pendingDeleteProduct = remoteProduct
+                            }
                         )
                     }
 
@@ -235,6 +259,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                         CollectionsScreen(
                             uiState = uiState,
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
+                            onAdminClick = ::handleAdminButtonClick,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onCategorySelected = viewModel::selectCategory,
                             onSortOptionSelected = viewModel::selectSortOption,
@@ -250,6 +275,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
+                            onAdminClick = ::handleAdminButtonClick,
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
                             }
@@ -261,6 +287,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onBagClick = { navigateTopLevel(StorefrontRoutes.ROUTE_BAG) },
+                            onAdminClick = ::handleAdminButtonClick,
                             onBrowseCollectionsClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
@@ -280,6 +307,7 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                         BagAndCheckoutScreen(
                             uiState = uiState,
                             onSearchClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
+                            onAdminClick = ::handleAdminButtonClick,
                             onBrowseCollectionsClick = { navigateTopLevel(StorefrontRoutes.ROUTE_COLLECTIONS) },
                             onProductClick = { product ->
                                 navController.navigate(StorefrontRoutes.productDetail(product.id))
@@ -320,6 +348,64 @@ fun MaisonEliseApp(viewModel: StorefrontViewModel = viewModel()) {
                 }
             }
         }
+    }
+
+    if (showPinPrompt) {
+        AdminPinDialog(
+            onDismiss = { showPinPrompt = false },
+            onSubmitPin = { enteredPin ->
+                showPinPrompt = false
+                if (viewModel.verifyAdminPin(enteredPin)) {
+                    adminAlertMessage = "Admin panel opened"
+                } else {
+                    adminAlertMessage = "Wrong PIN"
+                }
+            }
+        )
+    }
+
+    if (uiState.showAdminPanel) {
+        AdminPanelSheet(
+            isSubmitting = uiState.isSubmittingAdminProduct,
+            onDismiss = viewModel::closeAdminPanel,
+            onLogout = viewModel::logoutAdmin,
+            onAddProduct = { uri, name, price, size, resetForm ->
+                viewModel.addFirestoreProduct(
+                    photoUri = uri,
+                    name = name,
+                    price = price,
+                    size = size,
+                    onSuccess = {
+                        resetForm()
+                        adminAlertMessage = "Done! Product added."
+                    },
+                    onError = { errorMsg ->
+                        adminAlertMessage = errorMsg
+                    }
+                )
+            }
+        )
+    }
+
+    val productToDelete = pendingDeleteProduct
+    if (productToDelete != null) {
+        DeleteProductConfirmDialog(
+            onConfirm = {
+                pendingDeleteProduct = null
+                viewModel.deleteFirestoreProduct(productToDelete.id) { err ->
+                    adminAlertMessage = err
+                }
+            },
+            onDismiss = { pendingDeleteProduct = null }
+        )
+    }
+
+    val alertMsg = adminAlertMessage
+    if (alertMsg != null) {
+        AdminAlertDialog(
+            message = alertMsg,
+            onDismiss = { adminAlertMessage = null }
+        )
     }
 }
 

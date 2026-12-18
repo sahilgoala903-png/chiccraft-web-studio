@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -37,6 +39,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -46,10 +49,12 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.FashionCategory
 import com.example.data.model.FashionProduct
+import com.example.data.model.FirestoreProduct
 import com.example.ui.components.CategoryFilterRow
 import com.example.ui.components.ComplimentaryShippingTicker
 import com.example.ui.components.EditorialMasthead
 import com.example.ui.components.EditorialProductCard
+import com.example.ui.components.LiveFirestoreProductCard
 import com.example.ui.viewmodel.StorefrontUiState
 
 @Composable
@@ -57,17 +62,23 @@ fun AtelierHomeScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
     onBagClick: () -> Unit,
+    onAdminClick: () -> Unit,
     onExploreCollectionClick: (FashionCategory) -> Unit,
     onOpenLookbookClick: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
     onToggleWishlist: (String) -> Unit,
+    onRequestDeleteFirestoreProduct: (FirestoreProduct) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+
     Column(modifier = modifier.fillMaxSize()) {
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
-            onBagClick = onBagClick
+            onBagClick = onBagClick,
+            isAdminLoggedIn = uiState.isAdminLoggedIn,
+            onAdminClick = onAdminClick
         )
 
         LazyColumn(
@@ -136,6 +147,46 @@ fun AtelierHomeScreen(
                 }
             }
 
+            // Live Firestore Products in Curated Arrivals
+            if (uiState.firestoreProducts.isNotEmpty()) {
+                item {
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 16.dp, end = 16.dp, bottom = 22.dp)
+                    ) {
+                        val columns = if (maxWidth >= 600.dp) 3 else 2
+                        val rows = uiState.firestoreProducts.chunked(columns)
+                        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                            rows.forEach { rowItems ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                ) {
+                                    rowItems.forEach { remoteProduct ->
+                                        LiveFirestoreProductCard(
+                                            product = remoteProduct,
+                                            isAdminLoggedIn = uiState.isAdminLoggedIn,
+                                            onOrderWhatsAppClick = {
+                                                val message = "Hi Zenvy, I want to order this: ${remoteProduct.name} (Rs ${remoteProduct.price})"
+                                                val url = "https://wa.me/918638687951?text=${Uri.encode(message)}"
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                                context.startActivity(intent)
+                                            },
+                                            onDeleteClick = { onRequestDeleteFirestoreProduct(remoteProduct) },
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    repeat(columns - rowItems.size) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // Responsive 2-col or 3-col Grid of Featured Products
             item {
                 val arrivals = uiState.featuredProducts.ifEmpty { uiState.products.take(4) }
@@ -178,7 +229,7 @@ fun AtelierHomeScreen(
                 )
             }
 
-            // Atelier Craftsmanship Footer
+            // Boutique Craftsmanship Footer
             item {
                 AtelierPromiseFooter(
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -203,7 +254,7 @@ private fun HeroEditorialBanner(
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_hero_editorial_1797268872408),
-            contentDescription = "Parisian autumn winter silk trench editorial campaign",
+            contentDescription = "Autumn winter silk trench editorial campaign",
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize()
         )
@@ -302,7 +353,7 @@ private fun LookbookEditorialTeaser(
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_silk_gown_1797268871905),
-                contentDescription = "The Paris Lookbook preview",
+                contentDescription = "The Zenvy Lookbook preview",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
                     .width(132.dp)
@@ -340,7 +391,7 @@ private fun LookbookEditorialTeaser(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "Four curated Parisian silhouettes styled by our studio directors — shop every piece straight from the page.",
+                    text = "Four curated silhouettes styled by our studio directors — shop every piece straight from the page.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

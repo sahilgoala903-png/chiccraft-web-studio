@@ -1,24 +1,29 @@
 package com.example.ui.viewmodel
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.FashionDatabase
 import com.example.data.model.BagLineItem
 import com.example.data.model.FashionCategory
 import com.example.data.model.FashionProduct
+import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
 import com.example.data.model.SortOption
+import com.example.data.remote.ZenvyFirebaseProductsSource
 import com.example.data.repository.FashionRepository
+import com.example.util.ImageCompressionUtil
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 enum class DeliveryTier(val title: String, val eta: String, val feeInr: Int) {
-    COMPLIMENTARY("Atelier Standard", "3–5 business days", 0),
+    COMPLIMENTARY("Standard Delivery", "3–5 business days", 0),
     EXPRESS("Express Priority Courier", "1–2 business days", 999)
 }
 
@@ -40,6 +45,7 @@ data class StorefrontUiState(
     val products: List<FashionProduct> = emptyList(),
     val filteredProducts: List<FashionProduct> = emptyList(),
     val featuredProducts: List<FashionProduct> = emptyList(),
+    val firestoreProducts: List<FirestoreProduct> = emptyList(),
     val lookbookStories: List<LookbookStory> = emptyList(),
     val wishlistIds: Set<String> = emptySet(),
     val savedProducts: List<FashionProduct> = emptyList(),
@@ -58,7 +64,10 @@ data class StorefrontUiState(
     val selectedCategory: FashionCategory = FashionCategory.ALL,
     val searchQuery: String = "",
     val sortOption: SortOption = SortOption.FEATURED,
-    val lastOrderConfirmation: OrderConfirmation? = null
+    val lastOrderConfirmation: OrderConfirmation? = null,
+    val isAdminLoggedIn: Boolean = false,
+    val showAdminPanel: Boolean = false,
+    val isSubmittingAdminProduct: Boolean = false
 )
 
 class StorefrontViewModel(application: Application) : AndroidViewModel(application) {
@@ -66,6 +75,8 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
     private val repository: FashionRepository = FashionRepository(
         FashionDatabase.getInstance(application).fashionDao()
     )
+
+    private val firebaseSource = ZenvyFirebaseProductsSource(application)
 
     private val selectedCategory = MutableStateFlow(FashionCategory.ALL)
     private val searchQuery = MutableStateFlow("")
@@ -75,6 +86,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
     private val deliveryTier = MutableStateFlow(DeliveryTier.COMPLIMENTARY)
     private val paymentMethod = MutableStateFlow(PaymentMethod.CASH_ON_DELIVERY)
     private val lastOrder = MutableStateFlow<OrderConfirmation?>(null)
+    private val isAdminLoggedIn = MutableStateFlow(false)
+    private val showAdminPanel = MutableStateFlow(false)
+    private val isSubmittingAdminProduct = MutableStateFlow(false)
 
     private data class FilterState(
         val category: FashionCategory,
@@ -88,6 +102,12 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         val deliveryTier: DeliveryTier,
         val paymentMethod: PaymentMethod,
         val lastOrder: OrderConfirmation?
+    )
+
+    private data class AdminState(
+        val loggedIn: Boolean,
+        val panelVisible: Boolean,
+        val submitting: Boolean
     )
 
     private val filterFlow = combine(selectedCategory, searchQuery, sortOption) { cat, q, sort ->
@@ -104,17 +124,43 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         CheckoutPrefs(input, applied, tier, payment, order)
     }
 
-    val uiState: StateFlow<StorefrontUiState> = combine(
+    private val adminFlow = combine(
+        isAdminLoggedIn,
+        showAdminPanel,
+        isSubmittingAdminProduct
+    ) { loggedIn, panelVisible, submitting ->
+        AdminState(loggedIn, panelVisible, submitting)
+    }
+
+    private val liveFirestoreProducts = firebaseSource.observeProducts()
+        .catch { emit(emptyList()) }
+
+    private val coreStateFlow = combine(
         repository.wishlistIds,
         repository.bagItems,
         filterFlow,
         checkoutFlow
     ) { wishlist, bag, filter, checkout ->
+        StorefrontCoreSnapshot(wishlist, bag, filter, checkout)
+    }
+
+    private data class StorefrontCoreSnapshot(
+        val wishlist: Set<String>,
+        val bag: List<BagLineItem>,
+        val filter: FilterState,
+        val checkout: CheckoutPrefs
+    )
+
+    val uiState: StateFlow<StorefrontUiState> = combine(
+        coreStateFlow,
+        liveFirestoreProducts,
+        adminFlow
+    ) { core, remoteProducts, admin ->
         val all = repository.allProducts
-        val queryTrimmed = filter.query.trim().lowercase()
+        val queryTrimmed = core.filter.query.trim().lowercase()
         val filtered = all
             .filter { product ->
-                val matchesCat = filter.category == FashionCategory.ALL || product.category == filter.category
+                val matchesCat = core.filter.category == FashionCategory.ALL || product.category == core.filter.category
                 val matchesQuery = queryTrimmed.isEmpty() ||
                     product.title.lowercase().contains(queryTrimmed) ||
                     product.subtitle.lowercase().contains(queryTrimmed) ||
@@ -123,18 +169,18 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                 matchesCat && matchesQuery
             }
             .let { list ->
-                when (filter.sort) {
+                when (core.filter.sort) {
                     SortOption.FEATURED -> list.sortedByDescending { it.isFeatured }
                     SortOption.PRICE_LOW_HIGH -> list.sortedBy { it.priceInr }
                     SortOption.PRICE_HIGH_LOW -> list.sortedByDescending { it.priceInr }
                 }
             }
 
-        val subtotal = bag.sumOf { it.lineTotalInr }
-        val discount = if (checkout.promoApplied) (subtotal * 0.15).toInt() else 0
+        val subtotal = core.bag.sumOf { it.lineTotalInr }
+        val discount = if (core.checkout.promoApplied) (subtotal * 0.15).toInt() else 0
         val effectiveShipping = when {
-            bag.isEmpty() -> 0
-            checkout.deliveryTier == DeliveryTier.EXPRESS -> DeliveryTier.EXPRESS.feeInr
+            core.bag.isEmpty() -> 0
+            core.checkout.deliveryTier == DeliveryTier.EXPRESS -> DeliveryTier.EXPRESS.feeInr
             subtotal >= 15000 -> 0
             else -> 499
         }
@@ -144,23 +190,27 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             products = all,
             filteredProducts = filtered,
             featuredProducts = all.filter { it.isFeatured },
+            firestoreProducts = remoteProducts,
             lookbookStories = repository.lookbookStories,
-            wishlistIds = wishlist,
-            savedProducts = all.filter { wishlist.contains(it.id) },
-            bagItems = bag,
-            bagItemCount = bag.sumOf { it.quantity },
+            wishlistIds = core.wishlist,
+            savedProducts = all.filter { core.wishlist.contains(it.id) },
+            bagItems = core.bag,
+            bagItemCount = core.bag.sumOf { it.quantity },
             subtotalInr = subtotal,
-            promoCodeInput = checkout.promoInput,
-            promoApplied = checkout.promoApplied,
+            promoCodeInput = core.checkout.promoInput,
+            promoApplied = core.checkout.promoApplied,
             discountInr = discount,
-            deliveryTier = checkout.deliveryTier,
-            paymentMethod = checkout.paymentMethod,
+            deliveryTier = core.checkout.deliveryTier,
+            paymentMethod = core.checkout.paymentMethod,
             shippingFeeInr = effectiveShipping,
             totalInr = total,
-            selectedCategory = filter.category,
-            searchQuery = filter.query,
-            sortOption = filter.sort,
-            lastOrderConfirmation = checkout.lastOrder
+            selectedCategory = core.filter.category,
+            searchQuery = core.filter.query,
+            sortOption = core.filter.sort,
+            lastOrderConfirmation = core.checkout.lastOrder,
+            isAdminLoggedIn = admin.loggedIn,
+            showAdminPanel = admin.panelVisible,
+            isSubmittingAdminProduct = admin.submitting
         )
     }.stateIn(
         scope = viewModelScope,
@@ -172,6 +222,81 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             lookbookStories = repository.lookbookStories
         )
     )
+
+    fun verifyAdminPin(pin: String): Boolean {
+        val valid = pin.trim() == "7951"
+        if (valid) {
+            isAdminLoggedIn.value = true
+            showAdminPanel.value = true
+        }
+        return valid
+    }
+
+    fun openAdminPanel() {
+        if (isAdminLoggedIn.value) {
+            showAdminPanel.value = true
+        }
+    }
+
+    fun closeAdminPanel() {
+        showAdminPanel.value = false
+    }
+
+    fun logoutAdmin() {
+        isAdminLoggedIn.value = false
+        showAdminPanel.value = false
+    }
+
+    fun addFirestoreProduct(
+        photoUri: Uri?,
+        name: String,
+        price: String,
+        size: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (photoUri == null || name.isBlank() || price.isBlank()) {
+            onError("Please add photo, name and price")
+            return
+        }
+        viewModelScope.launch {
+            isSubmittingAdminProduct.value = true
+            val compressed = ImageCompressionUtil.compressUriToJpegDataUrl(
+                context = getApplication(),
+                uri = photoUri,
+                maxWidthPx = 800,
+                qualityPercent = 72
+            )
+            val dataUrl = compressed.getOrElse {
+                isSubmittingAdminProduct.value = false
+                onError("Unable to process selected photo.")
+                return@launch
+            }
+            val result = firebaseSource.addProduct(
+                name = name,
+                price = price,
+                size = size.ifBlank { "Free Size" },
+                imageDataUrl = dataUrl
+            )
+            isSubmittingAdminProduct.value = false
+            result.onSuccess {
+                onSuccess()
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to save product to Firebase.")
+            }
+        }
+    }
+
+    fun deleteFirestoreProduct(
+        documentId: String,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            firebaseSource.deleteProduct(documentId).onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to delete product.")
+            }
+        }
+    }
 
     fun selectCategory(category: FashionCategory) {
         selectedCategory.value = category

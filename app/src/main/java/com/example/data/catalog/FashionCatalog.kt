@@ -221,7 +221,7 @@ object FashionCatalog {
             id = "look_02",
             issueNumber = "LOOK 02",
             title = "Luminous Bias & Evening Silk",
-            seasonTag = "SOIRÉE COLLECTION",
+            seasonTag = "EVENING COLLECTION",
             editorialQuote = "Draped 22-momme mulberry satin that catches quiet light from dawn aperitif to midnight.",
             stylingNotes = "Pair the Camille Bias-Cut Silk Dress with minimal leather heels and a structured cognac clutch for effortless evening poise.",
             imageRes = R.drawable.img_silk_gown_1797268871905,

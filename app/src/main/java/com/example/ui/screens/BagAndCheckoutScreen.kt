@@ -77,6 +77,7 @@ import com.example.ui.viewmodel.StorefrontUiState
 fun BagAndCheckoutScreen(
     uiState: StorefrontUiState,
     onSearchClick: () -> Unit,
+    onAdminClick: () -> Unit,
     onBrowseCollectionsClick: () -> Unit,
     onProductClick: (FashionProduct) -> Unit,
     onIncrementItem: (BagLineItem) -> Unit,
@@ -98,7 +99,9 @@ fun BagAndCheckoutScreen(
         EditorialMasthead(
             bagCount = uiState.bagItemCount,
             onSearchClick = onSearchClick,
-            onBagClick = {}
+            onBagClick = {},
+            isAdminLoggedIn = uiState.isAdminLoggedIn,
+            onAdminClick = onAdminClick
         )
 
         val confirmation = uiState.lastOrderConfirmation
@@ -804,7 +807,7 @@ private fun OrderConfirmationView(
                     modifier = Modifier.size(52.dp)
                 )
                 Text(
-                    text = "Merci, ${confirmation.customerName}",
+                    text = "Thank you, ${confirmation.customerName}",
                     style = MaterialTheme.typography.headlineLarge,
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center
