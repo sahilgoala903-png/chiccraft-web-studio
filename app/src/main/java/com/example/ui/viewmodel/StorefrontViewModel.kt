@@ -14,6 +14,8 @@ import com.example.data.model.FirestoreOrderItem
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
 import com.example.data.model.PaymentSettingsConfig
+import com.example.data.model.ProductReview
+import com.example.data.model.SavedCustomerDetails
 import com.example.data.model.SortOption
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
@@ -24,6 +26,7 @@ import com.example.data.repository.FashionRepository
 import com.example.util.ImageCompressionUtil
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -62,6 +65,7 @@ data class OrderConfirmation(
 data class StorefrontUiState(
     val storeConfig: StoreAppConfig = StoreAppConfig(),
     val paymentSettings: PaymentSettingsConfig = PaymentSettingsConfig(),
+    val savedCustomerDetails: SavedCustomerDetails = SavedCustomerDetails(),
     val products: List<FashionProduct> = emptyList(),
     val filteredProducts: List<FashionProduct> = emptyList(),
     val featuredProducts: List<FashionProduct> = emptyList(),
@@ -316,8 +320,9 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         coreStateFlow,
         remoteFlow,
         adminFlow,
-        repository.deletedSampleIds
-    ) { core, remote, admin, localDeletedSamples ->
+        repository.deletedSampleIds,
+        repository.savedCustomerDetails
+    ) { core, remote, admin, localDeletedSamples, savedDetails ->
         val config = remote.storeConfig
         val allHiddenSamples = localDeletedSamples + config.hiddenSampleIds
         val activeSamples = repository.allProducts.filterNot { allHiddenSamples.contains(it.id) }
@@ -400,6 +405,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         StorefrontUiState(
             storeConfig = config,
             paymentSettings = remote.paymentSettings,
+            savedCustomerDetails = savedDetails,
             products = activeSamples,
             filteredProducts = filteredSamples,
             featuredProducts = activeSamples.filter { it.isFeatured },
@@ -437,6 +443,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000),
         initialValue = StorefrontUiState(
+            savedCustomerDetails = repository.savedCustomerDetails.value,
             products = repository.allProducts.filterNot { repository.deletedSampleIds.value.contains(it.id) },
             filteredProducts = repository.allProducts.filterNot { repository.deletedSampleIds.value.contains(it.id) },
             featuredProducts = repository.allProducts.filterNot { repository.deletedSampleIds.value.contains(it.id) }.filter { it.isFeatured },
@@ -1200,7 +1207,7 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         city: String,
         state: String,
         pinCode: String,
-        onSavedAndOpenWhatsApp: (String) -> Unit,
+        onOrderPlaced: () -> Unit,
         onError: (String) -> Unit
     ) {
         val current = uiState.value
@@ -1216,7 +1223,6 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
         val resolvedCity = city.trim()
         val resolvedState = state.trim()
         val resolvedPin = pinCode.trim()
-        val fullAddressLine = "$resolvedAddress, $resolvedCity, $resolvedState - $resolvedPin"
         val deliveryLabel = if (current.deliveryTier == DeliveryTier.COMPLIMENTARY) {
             "${current.deliveryTier.title} (${current.standardDeliveryEta})"
         } else {
@@ -1299,29 +1305,22 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
                     orderedAtMillis = nowMillis,
                     bagItems = snapshotItems
                 )
+                repository.saveCustomerDetails(
+                    SavedCustomerDetails(
+                        customerName = resolvedName,
+                        phone = resolvedPhone,
+                        address = resolvedAddress,
+                        city = resolvedCity,
+                        state = resolvedState,
+                        pinCode = resolvedPin
+                    )
+                )
                 repository.clearBag()
                 promoApplied.value = false
                 promoCodeInput.value = ""
                 lastOrder.value = confirmation
                 isPlacingOrder.value = false
-
-                val itemsSummary = snapshotItems.joinToString("\n") { item ->
-                    val colorPart = if (item.colorName.isNotBlank()) ", Colour ${item.colorName}" else ""
-                    "- ${item.title} (Size ${item.size}$colorPart, Qty ${item.quantity}) - ${formatInr(item.lineTotalInr)}"
-                }
-                val waText = buildString {
-                    append("New ${current.storeConfig.appName} Order $orderNum\n")
-                    append("Customer: $resolvedName\n")
-                    append("Phone: $resolvedPhone\n")
-                    append("Address: $fullAddressLine\n")
-                    append("Items:\n$itemsSummary\n")
-                    append("Total: ${formatInr(current.totalInr)}\n")
-                    append("Payment: $paymentMethodCode ($paymentStatusValue)")
-                    if (chosenMethod == PaymentMethod.PAY_ONLINE_UPI) {
-                        append("\nI have paid Rs ${current.totalInr} online. Sending screenshot.")
-                    }
-                }
-                onSavedAndOpenWhatsApp(waText)
+                onOrderPlaced()
             }.onFailure { err ->
                 isPlacingOrder.value = false
                 onError(err.localizedMessage ?: "Failed to save order in Firebase. Please try again.")
@@ -1335,4 +1334,31 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
 
     fun findProduct(productId: String): FashionProduct? =
         repository.allProducts.find { it.id == productId }
+
+    fun observeProductReviews(productId: String): Flow<List<ProductReview>> =
+        firebaseSource.observeProductReviews(productId)
+            .catch { emit(emptyList()) }
+
+    fun submitProductReview(
+        productId: String,
+        customerName: String,
+        rating: Int,
+        comment: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        viewModelScope.launch {
+            val result = firebaseSource.addProductReview(
+                productId = productId,
+                customerName = customerName,
+                rating = rating,
+                comment = comment
+            )
+            result.onSuccess {
+                onSuccess()
+            }.onFailure { err ->
+                onError(err.localizedMessage ?: "Failed to save review. Please try again.")
+            }
+        }
+    }
 }

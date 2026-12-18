@@ -78,9 +78,11 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.ColorSwatch
 import com.example.data.model.ProductDetailModel
+import com.example.data.model.ProductReview
 import com.example.data.model.formatInr
 import com.example.ui.components.FastCachedBase64Image
 import com.example.ui.components.FastCachedDrawableImage
+import com.example.ui.components.ProductReviewsSection
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -95,7 +97,15 @@ fun ProductDetailScreen(
     onToggleWishlist: () -> Unit,
     onAddToCart: (size: String, colorName: String, quantity: Int) -> Unit,
     onBuyNow: (size: String, colorName: String, quantity: Int) -> Unit,
-    onOpenBagClick: () -> Unit
+    onOpenBagClick: () -> Unit,
+    reviews: List<ProductReview> = emptyList(),
+    onSubmitReview: (
+        customerName: String,
+        rating: Int,
+        comment: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) -> Unit = { _, _, _, _, _ -> }
 ) {
     var selectedSize by remember(product.wishlistId) { mutableStateOf(product.defaultSize) }
     val requiresColorSelection = product.swatches.isNotEmpty()
@@ -746,6 +756,20 @@ fun ProductDetailScreen(
                         AtelierDetailNote("Delivery & Payment", "$shippingLine · Cash on Delivery available across India.")
                     }
                 }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                ProductReviewsSection(
+                    productId = product.wishlistId,
+                    reviews = reviews,
+                    onSubmitReview = onSubmitReview,
+                    onReviewSubmittedMessage = { msg ->
+                        coroutineScope.launch {
+                            snackbarHostState.currentSnackbarData?.dismiss()
+                            snackbarHostState.showSnackbar(msg)
+                        }
+                    }
+                )
             }
         }
     }

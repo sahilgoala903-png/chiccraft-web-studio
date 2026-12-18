@@ -15,6 +15,7 @@ import com.example.data.model.FirestoreProduct
 import com.example.data.model.LookbookStory
 import com.example.data.model.PaymentSettingsConfig
 import com.example.data.model.ProductColorOption
+import com.example.data.model.SavedCustomerDetails
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.defaultStoreCategories
@@ -37,6 +38,8 @@ class FashionRepository(
     private val appContext = context.applicationContext
     private val prefs = appContext
         .getSharedPreferences("zenvy_admin_prefs", Context.MODE_PRIVATE)
+    private val customerAddressPrefs = appContext
+        .getSharedPreferences("zenvy_customer_address_prefs", Context.MODE_PRIVATE)
     private val productsCacheFile = File(appContext.filesDir, "zenvy_cached_products.json")
     private val configCacheFile = File(appContext.filesDir, "zenvy_cached_config.json")
 
@@ -49,6 +52,9 @@ class FashionRepository(
         prefs.getStringSet(KEY_SEEN_ORDER_IDS, emptySet())?.toSet() ?: emptySet()
     )
     val locallySeenOrderIds: StateFlow<Set<String>> = _locallySeenOrderIds.asStateFlow()
+
+    private val _savedCustomerDetails = MutableStateFlow(loadSavedCustomerDetails())
+    val savedCustomerDetails: StateFlow<SavedCustomerDetails> = _savedCustomerDetails.asStateFlow()
 
     val allProducts: List<FashionProduct> = FashionCatalog.products
 
@@ -186,6 +192,35 @@ class FashionRepository(
     fun loadCachedPaymentSettings(): PaymentSettingsConfig = PaymentSettingsConfig(
         upiId = prefs.getString(KEY_CACHED_UPI_ID, "") ?: "",
         merchantName = (prefs.getString(KEY_CACHED_MERCHANT_NAME, "ZENVY") ?: "ZENVY").ifBlank { "ZENVY" }
+    )
+
+    fun saveCustomerDetails(details: SavedCustomerDetails) {
+        val cleaned = SavedCustomerDetails(
+            customerName = details.customerName.trim(),
+            phone = details.phone.trim(),
+            address = details.address.trim(),
+            city = details.city.trim(),
+            state = details.state.trim(),
+            pinCode = details.pinCode.trim()
+        )
+        customerAddressPrefs.edit()
+            .putString(KEY_LOCAL_CUSTOMER_NAME, cleaned.customerName)
+            .putString(KEY_LOCAL_CUSTOMER_PHONE, cleaned.phone)
+            .putString(KEY_LOCAL_CUSTOMER_ADDRESS, cleaned.address)
+            .putString(KEY_LOCAL_CUSTOMER_CITY, cleaned.city)
+            .putString(KEY_LOCAL_CUSTOMER_STATE, cleaned.state)
+            .putString(KEY_LOCAL_CUSTOMER_PIN_CODE, cleaned.pinCode)
+            .apply()
+        _savedCustomerDetails.value = cleaned
+    }
+
+    private fun loadSavedCustomerDetails(): SavedCustomerDetails = SavedCustomerDetails(
+        customerName = customerAddressPrefs.getString(KEY_LOCAL_CUSTOMER_NAME, "") ?: "",
+        phone = customerAddressPrefs.getString(KEY_LOCAL_CUSTOMER_PHONE, "") ?: "",
+        address = customerAddressPrefs.getString(KEY_LOCAL_CUSTOMER_ADDRESS, "") ?: "",
+        city = customerAddressPrefs.getString(KEY_LOCAL_CUSTOMER_CITY, "") ?: "",
+        state = customerAddressPrefs.getString(KEY_LOCAL_CUSTOMER_STATE, "") ?: "",
+        pinCode = customerAddressPrefs.getString(KEY_LOCAL_CUSTOMER_PIN_CODE, "") ?: ""
     )
 
     suspend fun saveCachedProducts(products: List<FirestoreProduct>) = withContext(Dispatchers.IO) {
@@ -535,5 +570,11 @@ class FashionRepository(
         private const val KEY_CACHED_WELCOME_ENABLED = "cached_welcome_enabled"
         private const val KEY_CACHED_UPI_ID = "cached_upi_id"
         private const val KEY_CACHED_MERCHANT_NAME = "cached_merchant_name"
+        private const val KEY_LOCAL_CUSTOMER_NAME = "local_customer_name"
+        private const val KEY_LOCAL_CUSTOMER_PHONE = "local_customer_phone"
+        private const val KEY_LOCAL_CUSTOMER_ADDRESS = "local_customer_address"
+        private const val KEY_LOCAL_CUSTOMER_CITY = "local_customer_city"
+        private const val KEY_LOCAL_CUSTOMER_STATE = "local_customer_state"
+        private const val KEY_LOCAL_CUSTOMER_PIN_CODE = "local_customer_pin_code"
     }
 }

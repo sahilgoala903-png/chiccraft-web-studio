@@ -311,6 +311,24 @@ fun FirestoreProduct.toDetailModel(): ProductDetailModel {
     )
 }
 
+data class SavedCustomerDetails(
+    val customerName: String = "",
+    val phone: String = "",
+    val address: String = "",
+    val city: String = "",
+    val state: String = "",
+    val pinCode: String = ""
+)
+
+data class ProductReview(
+    val id: String = "",
+    val productId: String,
+    val customerName: String,
+    val rating: Int,
+    val comment: String,
+    val createdAtMillis: Long = 0L
+)
+
 data class CustomerOrderItem(
     val productId: String,
     val title: String,

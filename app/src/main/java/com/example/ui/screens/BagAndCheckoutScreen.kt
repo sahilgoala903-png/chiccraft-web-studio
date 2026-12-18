@@ -165,6 +165,11 @@ fun BagAndCheckoutScreen(
 
         val confirmation = uiState.lastOrderConfirmation
         if (confirmation != null) {
+            LaunchedEffect(confirmation.orderNumber) {
+                delay(1800)
+                onDismissConfirmation()
+                onViewOrdersClick()
+            }
             OrderConfirmationView(
                 appName = uiState.storeConfig.appName,
                 confirmation = confirmation,
@@ -411,12 +416,25 @@ fun BagAndCheckoutScreen(
 
     if (showCheckoutSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        var fullName by remember { mutableStateOf(pendingUpiAddress?.customerName.orEmpty()) }
-        var phone by remember { mutableStateOf(pendingUpiAddress?.phone.orEmpty()) }
-        var street by remember { mutableStateOf(pendingUpiAddress?.street.orEmpty()) }
-        var city by remember { mutableStateOf(pendingUpiAddress?.city.orEmpty()) }
-        var stateName by remember { mutableStateOf(pendingUpiAddress?.stateName.orEmpty()) }
-        var pinCode by remember { mutableStateOf(pendingUpiAddress?.pinCode.orEmpty()) }
+        val savedDetails = uiState.savedCustomerDetails
+        var fullName by remember(showCheckoutSheet) {
+            mutableStateOf(pendingUpiAddress?.customerName ?: savedDetails.customerName)
+        }
+        var phone by remember(showCheckoutSheet) {
+            mutableStateOf(pendingUpiAddress?.phone ?: savedDetails.phone)
+        }
+        var street by remember(showCheckoutSheet) {
+            mutableStateOf(pendingUpiAddress?.street ?: savedDetails.address)
+        }
+        var city by remember(showCheckoutSheet) {
+            mutableStateOf(pendingUpiAddress?.city ?: savedDetails.city)
+        }
+        var stateName by remember(showCheckoutSheet) {
+            mutableStateOf(pendingUpiAddress?.stateName ?: savedDetails.state)
+        }
+        var pinCode by remember(showCheckoutSheet) {
+            mutableStateOf(pendingUpiAddress?.pinCode ?: savedDetails.pinCode)
+        }
         var validationErrors by remember { mutableStateOf(CheckoutValidationErrors()) }
         var paymentMethodError by remember { mutableStateOf<String?>(null) }
 

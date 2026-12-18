@@ -7,6 +7,7 @@ import com.example.data.model.FirestoreOrderItem
 import com.example.data.model.FirestoreProduct
 import com.example.data.model.PaymentSettingsConfig
 import com.example.data.model.ProductColorOption
+import com.example.data.model.ProductReview
 import com.example.data.model.StoreAppConfig
 import com.example.data.model.StoreCategoryConfig
 import com.example.data.model.defaultStoreCategories
@@ -721,6 +722,98 @@ class ZenvyFirebaseProductsSource(context: Context) {
             throw ce
         } catch (e: Exception) {
             Result.failure(Exception(formatFirebaseError(e, "Failed to delete product in Firebase"), e))
+        }
+    }
+
+    fun observeProductReviews(productId: String): Flow<List<ProductReview>> = callbackFlow {
+        val cleanProductId = productId.trim()
+        if (cleanProductId.isEmpty()) {
+            trySend(emptyList())
+            awaitClose {}
+            return@callbackFlow
+        }
+        val registration = firestore.collection("reviews")
+            .whereEqualTo("productId", cleanProductId)
+            .addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+                if (error != null) {
+                    Log.e(TAG, "reviews onSnapshot error: ${error.code} - ${error.message}", error)
+                    close(error)
+                    return@addSnapshotListener
+                }
+                val parsed = snapshot?.documents.orEmpty().mapNotNull { doc ->
+                    val name = doc.getString("customerName")?.trim().orEmpty()
+                    val comment = doc.getString("comment")?.trim().orEmpty()
+                    val rating = (doc.getLong("rating")?.toInt()
+                        ?: (doc.get("rating") as? Number)?.toInt()
+                        ?: 0).coerceIn(0, 5)
+                    val timestampMillis = doc.getLong("createdAtMillis")
+                        ?: doc.getTimestamp("createdAt")?.toDate()?.time
+                        ?: 0L
+                    if (name.isEmpty() || comment.isEmpty() || rating !in 1..5) {
+                        null
+                    } else {
+                        ProductReview(
+                            id = doc.id,
+                            productId = doc.getString("productId").orEmpty().ifBlank { cleanProductId },
+                            customerName = name,
+                            rating = rating,
+                            comment = comment,
+                            createdAtMillis = timestampMillis
+                        )
+                    }
+                }.sortedByDescending { it.createdAtMillis }
+                trySend(parsed)
+            }
+        awaitClose { registration.remove() }
+    }.retryWhen { cause, _ ->
+        if (cause is CancellationException) {
+            false
+        } else {
+            Log.w(TAG, "Reconnecting reviews onSnapshot listener after error: ${cause.message}")
+            delay(3_000L)
+            true
+        }
+    }
+
+    suspend fun addProductReview(
+        productId: String,
+        customerName: String,
+        rating: Int,
+        comment: String
+    ): Result<Unit> {
+        val cleanProductId = productId.trim()
+        val cleanName = customerName.trim()
+        val cleanComment = comment.trim()
+        val cleanRating = rating.coerceIn(0, 5)
+        if (cleanProductId.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Product identifier missing."))
+        }
+        if (cleanRating !in 1..5) {
+            return Result.failure(IllegalArgumentException("Please select a star rating from 1 to 5."))
+        }
+        if (cleanName.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please enter your name."))
+        }
+        if (cleanComment.isEmpty()) {
+            return Result.failure(IllegalArgumentException("Please write a comment."))
+        }
+        return try {
+            val payload = hashMapOf<String, Any>(
+                "productId" to cleanProductId,
+                "customerName" to cleanName,
+                "rating" to cleanRating,
+                "comment" to cleanComment,
+                "createdAtMillis" to System.currentTimeMillis(),
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            awaitServerTask(firestore.collection("reviews").add(payload))
+            Result.success(Unit)
+        } catch (tce: TimeoutCancellationException) {
+            Result.failure(Exception("Saving review timed out. Please check your internet connection.", tce))
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(Exception(formatFirebaseError(e, "Failed to save review in Firebase"), e))
         }
     }
 

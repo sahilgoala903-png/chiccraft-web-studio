@@ -1,7 +1,6 @@
 package com.example
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -526,16 +525,8 @@ fun MaisonEliseApp(
                                     city = city,
                                     state = stateName,
                                     pinCode = pinCode,
-                                    onSavedAndOpenWhatsApp = { waText ->
+                                    onOrderPlaced = {
                                         onSheetClose()
-                                        try {
-                                            val waIntent = Intent(
-                                                Intent.ACTION_VIEW,
-                                                Uri.parse("https://wa.me/?text=${Uri.encode(waText)}")
-                                            )
-                                            context.startActivity(waIntent)
-                                        } catch (_: Exception) {
-                                        }
                                     },
                                     onError = { err ->
                                         customerAlertMessage = err
@@ -558,6 +549,10 @@ fun MaisonEliseApp(
                             (viewModel.findProduct(rawArg) ?: uiState.products.firstOrNull())?.toDetailModel()
                         }
                         if (detailModel != null) {
+                            val reviewsFlow = remember(detailModel.wishlistId) {
+                                viewModel.observeProductReviews(detailModel.wishlistId)
+                            }
+                            val productReviews by reviewsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
                             ProductDetailScreen(
                                 product = detailModel,
                                 isWishlisted = uiState.wishlistIds.contains(detailModel.wishlistId),
@@ -577,6 +572,17 @@ fun MaisonEliseApp(
                                 onOpenBagClick = {
                                     navController.popBackStack()
                                     navigateTopLevel(StorefrontRoutes.ROUTE_BAG)
+                                },
+                                reviews = productReviews,
+                                onSubmitReview = { name, rating, comment, onSuccess, onError ->
+                                    viewModel.submitProductReview(
+                                        productId = detailModel.wishlistId,
+                                        customerName = name,
+                                        rating = rating,
+                                        comment = comment,
+                                        onSuccess = onSuccess,
+                                        onError = onError
+                                    )
                                 }
                             )
                         }

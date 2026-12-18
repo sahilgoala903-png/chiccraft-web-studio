@@ -278,4 +278,48 @@ class ExampleUnitTest {
         assertEquals("UPI", upiFirestoreOrder.paymentMethod)
         assertEquals("Payment Verification Pending", upiFirestoreOrder.paymentStatus)
     }
+
+    @Test
+    fun savedCustomerDetailsHasEmptyDefaultsAndStoresAllFields() {
+        val empty = com.example.data.model.SavedCustomerDetails()
+        assertEquals("", empty.customerName)
+        assertEquals("", empty.phone)
+        assertEquals("", empty.address)
+        assertEquals("", empty.city)
+        assertEquals("", empty.state)
+        assertEquals("", empty.pinCode)
+
+        val saved = com.example.data.model.SavedCustomerDetails(
+            customerName = "Meera Nair",
+            phone = "9876543210",
+            address = "Flat 12B, Palm Meadows, Indiranagar",
+            city = "Bengaluru",
+            state = "Karnataka",
+            pinCode = "560038"
+        )
+        assertEquals("Meera Nair", saved.customerName)
+        assertEquals("9876543210", saved.phone)
+        assertEquals("Flat 12B, Palm Meadows, Indiranagar", saved.address)
+        assertEquals("Bengaluru", saved.city)
+        assertEquals("Karnataka", saved.state)
+        assertEquals("560038", saved.pinCode)
+    }
+
+    @Test
+    fun productReviewModelStoresRatingNameAndComment() {
+        val review = com.example.data.model.ProductReview(
+            id = "rev_1",
+            productId = "firestore_dress_1",
+            customerName = "Kavya",
+            rating = 5,
+            comment = "Soft fabric and gorgeous fit!",
+            createdAtMillis = 1_700_000_000_000L
+        )
+        assertEquals("rev_1", review.id)
+        assertEquals("firestore_dress_1", review.productId)
+        assertEquals("Kavya", review.customerName)
+        assertEquals(5, review.rating)
+        assertEquals("Soft fabric and gorgeous fit!", review.comment)
+        assertEquals(1_700_000_000_000L, review.createdAtMillis)
+    }
 }
