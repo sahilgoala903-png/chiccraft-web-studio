@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.model.CustomerOrder
 import com.example.data.model.CustomerOrderItem
+import com.example.data.model.formatEstimatedDeliveryDate
 import com.example.data.model.formatInr
 import com.example.ui.components.CutePandaAnimation
 import com.example.ui.components.EditorialMasthead
@@ -240,6 +241,11 @@ private fun OrderHistoryCard(
         SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.ENGLISH)
             .format(Date(order.orderedAtMillis))
     }
+    val estimatedDeliveryDate = remember(order.orderedAtMillis) {
+        formatEstimatedDeliveryDate(
+            baseTimeMillis = if (order.orderedAtMillis > 0L) order.orderedAtMillis else System.currentTimeMillis()
+        )
+    }
 
     val canCancel = remember(order.status) { order.canCancel() }
     val canReturnOrExchange = remember(order.status, order.deliveredAtMillis, order.orderedAtMillis) {
@@ -279,6 +285,12 @@ private fun OrderHistoryCard(
                         text = formattedDate,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = estimatedDeliveryDate,
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.testTag("order_delivery_date_${order.orderNumber}")
                     )
                 }
 

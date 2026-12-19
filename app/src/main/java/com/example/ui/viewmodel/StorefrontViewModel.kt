@@ -59,7 +59,8 @@ data class OrderConfirmation(
     val itemCount: Int,
     val totalPayableInr: Int,
     val deliveryLabel: String,
-    val paymentMethod: PaymentMethod
+    val paymentMethod: PaymentMethod,
+    val orderedAtMillis: Long = System.currentTimeMillis()
 )
 
 data class StorefrontUiState(
@@ -1242,7 +1243,8 @@ class StorefrontViewModel(application: Application) : AndroidViewModel(applicati
             itemCount = current.bagItemCount,
             totalPayableInr = current.totalInr,
             deliveryLabel = deliveryLabel,
-            paymentMethod = chosenMethod
+            paymentMethod = chosenMethod,
+            orderedAtMillis = nowMillis
         )
         val snapshotItems = current.bagItems.toList()
         viewModelScope.launch {

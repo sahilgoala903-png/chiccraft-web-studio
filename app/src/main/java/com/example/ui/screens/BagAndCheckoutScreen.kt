@@ -87,6 +87,7 @@ import com.example.data.model.CheckoutValidationErrors
 import com.example.data.model.CheckoutValidator
 import com.example.data.model.FashionProduct
 import com.example.data.model.buildUpiPaymentUri
+import com.example.data.model.formatEstimatedDeliveryDate
 import com.example.data.model.formatInr
 import com.example.ui.components.CutePandaAnimation
 import com.example.ui.components.EditorialMasthead
@@ -1479,6 +1480,10 @@ private fun OrderConfirmationView(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 SummaryRow("Status", "Order Placed")
                 SummaryRow("Pieces Reserved", "${confirmation.itemCount}")
+                SummaryRow(
+                    "Estimated Delivery",
+                    formatEstimatedDeliveryDate(confirmation.orderedAtMillis)
+                )
                 SummaryRow("Delivery", confirmation.deliveryLabel)
                 SummaryRow("Payment", confirmation.paymentMethod.title)
                 SummaryRow(

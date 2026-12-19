@@ -4,7 +4,21 @@ import androidx.annotation.DrawableRes
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import java.text.NumberFormat
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
+
+fun formatEstimatedDeliveryDate(
+    baseTimeMillis: Long = System.currentTimeMillis(),
+    daysToAdd: Int = 10
+): String {
+    val calendar = Calendar.getInstance().apply {
+        timeInMillis = baseTimeMillis
+        add(Calendar.DAY_OF_YEAR, daysToAdd)
+    }
+    val dateText = SimpleDateFormat("d MMM", Locale.ENGLISH).format(calendar.time)
+    return "Delivery by $dateText"
+}
 
 fun formatInr(amount: Int): String {
     val formatter = NumberFormat.getCurrencyInstance(Locale("en", "IN")).apply {

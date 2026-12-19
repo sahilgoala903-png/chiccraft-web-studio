@@ -322,4 +322,25 @@ class ExampleUnitTest {
         assertEquals("Soft fabric and gorgeous fit!", review.comment)
         assertEquals(1_700_000_000_000L, review.createdAtMillis)
     }
+
+    @Test
+    fun formatEstimatedDeliveryDateAddsTenDaysCorrectly() {
+        val cal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 18, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        assertEquals(
+            "Delivery by 28 Dec",
+            com.example.data.model.formatEstimatedDeliveryDate(cal.timeInMillis)
+        )
+
+        val yearEnd = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.DECEMBER, 26, 12, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        assertEquals(
+            "Delivery by 5 Jan",
+            com.example.data.model.formatEstimatedDeliveryDate(yearEnd.timeInMillis)
+        )
+    }
 }
